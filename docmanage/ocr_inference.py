@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import pickle
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -58,6 +59,7 @@ def load_ocr_inference_session(
         directory_message="Путь к checkpoint указывает на папку",
     )
     device = resolve_inference_device(device_name)
+    # Словарь и настройки берем вместе с весами, чтобы порядок символов не изменился.
     checkpoint = load_checkpoint(actual_checkpoint_path, device)
     charset = load_charset_from_checkpoint(checkpoint)
     model_config = load_model_config_from_checkpoint(checkpoint)
@@ -130,8 +132,8 @@ def resolve_existing_file(
 
 def load_checkpoint(checkpoint_path: Path, device: torch.device) -> dict[str, object]:
     try:
-        checkpoint = torch.load(checkpoint_path, map_location=device)
-    except (OSError, RuntimeError, ValueError) as error:
+        checkpoint = torch.load(checkpoint_path, map_location=device, weights_only=True)
+    except (OSError, RuntimeError, ValueError, EOFError, pickle.UnpicklingError) as error:
         raise OcrInferenceError("Не удалось загрузить checkpoint.") from error
 
     if not isinstance(checkpoint, dict):

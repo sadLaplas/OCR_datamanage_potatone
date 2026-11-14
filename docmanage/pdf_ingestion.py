@@ -72,6 +72,7 @@ def ingest_pdf(config: AppConfig, source: str) -> PdfIngestionResult:
     try:
         with file_path.open("rb") as file_object:
             reader = PdfReader(file_object)
+            # Постраничные записи связываются с уже зарегистрированным документом.
             pages = build_page_records(document, reader)
     except PdfReadError as error:
         raise PdfIngestionError(f"PDF поврежден или не открывается: {file_path}") from error

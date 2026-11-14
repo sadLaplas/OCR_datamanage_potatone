@@ -73,6 +73,7 @@ def ingest_image(config: AppConfig, source: str) -> ImageIngestionResult:
     page_manifest_path = build_page_manifest_path(config, document.document_id)
     normalized_image_path = build_normalized_image_path(config, document.document_id)
 
+    # Отдельная картинка дает одну страницу и нормализованную копию для дальнейшей работы.
     page_record = read_image_page(document, file_path, normalized_image_path)
     result = ImageIngestionResult(
         document_id=document.document_id,

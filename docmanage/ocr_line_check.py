@@ -7,7 +7,8 @@ from pathlib import Path
 from .ocr_evaluation import character_error_rate
 from .ocr_inference import (
     OcrInferenceError,
-    run_ocr_line_inference,
+    load_ocr_inference_session,
+    run_ocr_line_inference_with_session,
 )
 
 SUPPORTED_LINE_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg"}
@@ -58,14 +59,18 @@ def run_line_folder_check(
     image_paths = find_line_images(actual_images_dir)
     actual_checkpoint_path = resolve_checkpoint_path(checkpoint_path)
     ground_truth = load_ground_truth(ground_truth_path, actual_images_dir, image_paths)
+    try:
+        # Одни и те же веса используем для всех строк из папки.
+        session = load_ocr_inference_session(actual_checkpoint_path, device_name=device_name)
+    except OcrInferenceError as error:
+        raise OcrLineCheckError(str(error)) from error
 
     records: list[LineCheckRecord] = []
     for image_path in image_paths:
         try:
-            prediction_result = run_ocr_line_inference(
+            prediction_result = run_ocr_line_inference_with_session(
                 image_path=image_path,
-                checkpoint_path=actual_checkpoint_path,
-                device_name=device_name,
+                session=session,
             )
         except OcrInferenceError as error:
             raise OcrLineCheckError(str(error)) from error
@@ -172,12 +177,17 @@ def load_ground_truth(
         except json.JSONDecodeError as error:
             raise OcrLineCheckError("Разметка повреждена.") from error
 
-        image_name = str(record.get("image", "")).strip()
+        # Сопоставляем по имени файла, не по порядку строк в разметке.
+        if not isinstance(record, dict) or not isinstance(record.get("image"), str):
+            raise OcrLineCheckError("В разметке нужны поля image и text.")
+        image_name = record["image"].strip()
         text = record.get("text")
         if not image_name or not isinstance(text, str):
             raise OcrLineCheckError("В разметке нужны поля image и text.")
         if image_name not in image_names:
             raise OcrLineCheckError(f"В разметке есть лишнее изображение: {image_name}")
+        if image_name in ground_truth:
+            raise OcrLineCheckError(f"Разметка повторяется для {image_name}")
         ground_truth[image_name] = text
 
     for image_path in image_paths:

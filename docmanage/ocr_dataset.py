@@ -23,6 +23,10 @@ class OcrCharset:
             raise OcrDatasetError("Словарь символов пустой.")
         if self.blank_token in self.characters:
             raise OcrDatasetError("Служебный символ нельзя класть в словарь.")
+        if any(not isinstance(char, str) or len(char) != 1 for char in self.characters):
+            raise OcrDatasetError("В словаре должны быть отдельные символы.")
+        if len(set(self.characters)) != len(self.characters):
+            raise OcrDatasetError("В словаре есть повторяющиеся символы.")
 
     @property
     def size(self) -> int:
@@ -36,6 +40,7 @@ class OcrCharset:
         if not text:
             raise OcrDatasetError("Текст в выборке не должен быть пустым.")
 
+        # Ноль занят пустым классом CTC, поэтому символы начинаются с единицы.
         char_to_index = {char: index + 1 for index, char in enumerate(self.characters)}
 
         try:
@@ -126,9 +131,13 @@ def load_samples(dataset_dir: str | Path, split: str) -> list[OcrSample]:
         except json.JSONDecodeError as error:
             raise OcrDatasetError("Аннотации повреждены.") from error
 
-        sample_id = str(record.get("sample_id", "")).strip()
-        text = str(record.get("text", ""))
-        image_path_value = str(record.get("image_path", "")).strip()
+        if not isinstance(record, dict):
+            raise OcrDatasetError("Запись аннотаций должна быть объектом JSON.")
+        if any(not isinstance(record.get(key), str) for key in ("sample_id", "text", "image_path")):
+            raise OcrDatasetError("Поля аннотаций должны быть строками.")
+        sample_id = record["sample_id"].strip()
+        text = record["text"]
+        image_path_value = record["image_path"].strip()
 
         if not sample_id or not text or not image_path_value:
             raise OcrDatasetError("В аннотациях не хватает полей.")
@@ -162,6 +171,7 @@ def load_line_image(image_path: Path, image_height: int) -> torch.Tensor:
     if grayscale_image.height <= 0 or grayscale_image.width <= 0:
         raise OcrDatasetError(f"У изображения странный размер: {image_path}")
 
+    # Высоту фиксируем, а пропорции строки сохраняем и при обучении, и при распознавании.
     scaled_width = max(8, round(grayscale_image.width * image_height / grayscale_image.height))
     resized_image = grayscale_image.resize(
         (scaled_width, image_height),
@@ -178,7 +188,8 @@ def ocr_collate_fn(batch: list[dict[str, object]]) -> dict[str, object]:
 
     image_height = int(batch[0]["image"].shape[-2])
     max_width = max(int(item["image"].shape[-1]) for item in batch)
-    images = torch.zeros(len(batch), 1, image_height, max_width, dtype=torch.float32)
+    # Дополняем короткие строки белым фоном; исходные ширины сохраняем отдельно для CTC.
+    images = torch.ones(len(batch), 1, image_height, max_width, dtype=torch.float32)
 
     image_widths: list[int] = []
     targets: list[torch.Tensor] = []

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -378,6 +379,16 @@ def compute_ctc_batch_output(
     images, image_widths, targets, target_lengths = prepare_ctc_batch(batch, device)
     logits, output_lengths = model(images, image_widths)
     validate_ctc_lengths(output_lengths, target_lengths)
+    if torch.any(targets <= 0) or torch.any(targets >= logits.shape[2]):
+        raise OcrTrainingError("В целевой строке есть неверный индекс символа.")
+    # Для двух одинаковых символов подряд CTC требует дополнительный шаг между ними.
+    offset = 0
+    for length, available in zip(target_lengths.tolist(), output_lengths.tolist()):
+        text_indexes = targets[offset:offset + length]
+        repeats = int((text_indexes[1:] == text_indexes[:-1]).sum().item())
+        if length + repeats > available:
+            raise OcrTrainingError("Временная ось слишком короткая для повторяющихся символов.")
+        offset += length
 
     # После модели логиты имеют форму [B, T, C]:
     # B — батч, T — временная ось по ширине, C — число классов.
@@ -436,6 +447,10 @@ def prepare_ctc_batch(
         raise OcrTrainingError("Размеры батча не сходятся между собой.")
     if torch.any(target_lengths <= 0):
         raise OcrTrainingError("В target_lengths не должно быть нулей.")
+    if images.shape[0] == 0 or int(target_lengths.sum()) != targets.numel():
+        raise OcrTrainingError("Длины целей не совпали с числом символов.")
+    if torch.any(image_widths < 4) or torch.any(image_widths > images.shape[-1]):
+        raise OcrTrainingError("Ширины строк не подходят к размеру батча.")
 
     return images, image_widths, targets, target_lengths
 
@@ -565,7 +580,7 @@ def validate_training_config(training_config: OcrTrainingConfig) -> None:
         raise OcrTrainingError("Число эпох должно быть больше нуля.")
     if training_config.batch_size <= 0:
         raise OcrTrainingError("Размер батча должен быть больше нуля.")
-    if training_config.learning_rate <= 0:
+    if not math.isfinite(training_config.learning_rate) or training_config.learning_rate <= 0:
         raise OcrTrainingError("Learning rate должен быть больше нуля.")
     if training_config.num_workers < 0:
         raise OcrTrainingError("num_workers не может быть отрицательным.")
@@ -573,6 +588,9 @@ def validate_training_config(training_config: OcrTrainingConfig) -> None:
         raise OcrTrainingError("Seed не должен быть отрицательным.")
     if training_config.example_limit < 0:
         raise OcrTrainingError("Число примеров не должно быть отрицательным.")
+    for limit in (training_config.max_train_batches, training_config.max_val_batches):
+        if limit is not None and limit <= 0:
+            raise OcrTrainingError("Число батчей для проверки должно быть больше нуля.")
 
 
 def resolve_device(device_name: str) -> torch.device:

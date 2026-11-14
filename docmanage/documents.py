@@ -89,6 +89,7 @@ def register_documents(
         new_documents.append(build_document_record(file_path, raw_path))
         seen_paths.add(absolute_path)
 
+    # Обновляем список только после проверки всех файлов из команды.
     save_manifest(
         manifest_path,
         config.project_name,

@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -6,6 +7,14 @@ import pytest
 from docmanage.ocr_line_check import OcrLineCheckError, run_line_folder_check
 from docmanage.ocr_inference import OcrInferenceResult
 from tests.image_helpers import create_image
+
+
+@pytest.fixture(autouse=True)
+def stub_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "docmanage.ocr_line_check.load_ocr_inference_session",
+        lambda path, **kwargs: SimpleNamespace(checkpoint_path=path),
+    )
 
 
 def test_line_folder_check_saves_predictions_without_ground_truth(
@@ -17,7 +26,7 @@ def test_line_folder_check_saves_predictions_without_ground_truth(
     checkpoint_path.write_bytes(b"checkpoint")
     report_path = tmp_path / "report.json"
     monkeypatch.setattr(
-        "docmanage.ocr_line_check.run_ocr_line_inference",
+        "docmanage.ocr_line_check.run_ocr_line_inference_with_session",
         fake_inference,
     )
 
@@ -57,7 +66,7 @@ def test_line_folder_check_counts_metrics_with_ground_truth(
         encoding="utf-8",
     )
     monkeypatch.setattr(
-        "docmanage.ocr_line_check.run_ocr_line_inference",
+        "docmanage.ocr_line_check.run_ocr_line_inference_with_session",
         fake_inference,
     )
 
@@ -127,10 +136,10 @@ def prepare_line_images(tmp_path: Path) -> Path:
     return images_dir
 
 
-def fake_inference(image_path: Path, checkpoint_path: Path, **_kwargs) -> OcrInferenceResult:
+def fake_inference(image_path: Path, session, **_kwargs) -> OcrInferenceResult:
     return OcrInferenceResult(
         image_path=Path(image_path).resolve(),
-        checkpoint_path=Path(checkpoint_path).resolve(),
+        checkpoint_path=Path(session.checkpoint_path).resolve(),
         prediction="текст",
         output_path=None,
         device="cpu",

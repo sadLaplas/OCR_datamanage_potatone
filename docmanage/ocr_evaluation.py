@@ -34,6 +34,12 @@ def greedy_decode_logits(
         raise OcrEvaluationError("Выход модели должен быть трехмерным.")
     if output_lengths.ndim != 1 or output_lengths.shape[0] != logits.shape[0]:
         raise OcrEvaluationError("Длины выхода не подходят к батчу.")
+    if logits.shape[2] != charset.size or logits.shape[1] == 0:
+        raise OcrEvaluationError("Размер выхода не совпал со словарем.")
+    if output_lengths.is_floating_point() or torch.any(output_lengths < 1) or torch.any(output_lengths > logits.shape[1]):
+        raise OcrEvaluationError("Длины выхода выходят за границы последовательности.")
+    if not torch.isfinite(logits).all():
+        raise OcrEvaluationError("В выходе модели есть некорректные числа.")
 
     best_indexes = logits.argmax(dim=2).detach().cpu()
     decoded_texts: list[str] = []

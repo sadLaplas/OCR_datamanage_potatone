@@ -83,6 +83,7 @@ class OcrCrnnModel(nn.Module):
         if feature_map.ndim != 4 or feature_map.shape[2] != 1:
             raise OcrModelError("Не получилось собрать последовательность из карты признаков.")
 
+        # Высота уже равна единице: столбцы карты признаков становятся шагами строки.
         sequence = feature_map.squeeze(2).permute(0, 2, 1).contiguous()
         encoded_sequence, _ = self.encoder(sequence)
         logits = self.head(encoded_sequence)
@@ -101,6 +102,7 @@ class OcrCrnnModel(nn.Module):
         return logits, output_lengths
 
     def compute_output_lengths(self, image_widths: torch.Tensor) -> torch.Tensor:
+        # Только первые два слоя объединения уменьшают ширину, каждый вдвое.
         output_lengths = torch.div(image_widths, 2, rounding_mode="floor")
         output_lengths = torch.div(output_lengths, 2, rounding_mode="floor")
         return torch.clamp(output_lengths, min=1)
