@@ -131,7 +131,8 @@ def run_preprocessing(
     denoise_applied = True
     steps.append("denoise")
 
-    threshold_value = calculate_otsu_threshold(image)
+    # Порог применяется через строгое сравнение: включаем и сам темный уровень Оцу.
+    threshold_value = min(255, calculate_otsu_threshold(image) + 1)
     threshold_image = apply_threshold(image, threshold_value)
     image.close()
     image = threshold_image

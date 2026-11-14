@@ -189,7 +189,7 @@ def load_manifest_payload(manifest_path: Path) -> dict[str, Any]:
         payload = json.loads(manifest_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as error:
         raise PageOcrError("Manifest поврежден") from error
-    except OSError as error:
+    except (OSError, UnicodeError) as error:
         raise PageOcrError("Не получилось прочитать manifest") from error
 
     if not isinstance(payload, dict):
@@ -208,11 +208,15 @@ def read_manifest_lines(
         raise PageOcrError("В manifest нет строк")
 
     lines: list[ManifestLine] = []
+    seen_ids: set[str] = set()
     for line_index, raw_line in enumerate(raw_lines, start=1):
         if not isinstance(raw_line, dict):
             raise PageOcrError("Строка в manifest повреждена")
 
         line_id = read_line_id(raw_line, line_index)
+        if line_id in seen_ids:
+            raise PageOcrError(f"Повторяется line_id: {line_id}")
+        seen_ids.add(line_id)
         image_path = read_line_image_path(raw_line, manifest_path)
         bbox = read_bbox(raw_line)
         lines.append(ManifestLine(line_id=line_id, image_path=image_path, bbox=bbox))
@@ -247,10 +251,10 @@ def read_bbox(raw_line: dict[str, Any]) -> list[int]:
     if not isinstance(value, list) or len(value) != 4:
         raise PageOcrError("bbox строки поврежден")
 
-    try:
-        bbox = [int(item) for item in value]
-    except (TypeError, ValueError) as error:
-        raise PageOcrError("bbox строки поврежден") from error
+    # Manifest детектора содержит целые координаты; поврежденные значения не округляем.
+    if any(isinstance(item, bool) or not isinstance(item, int) or item < 0 for item in value):
+        raise PageOcrError("bbox строки поврежден")
+    bbox = value.copy()
 
     x_min, y_min, x_max, y_max = bbox
     if x_max <= x_min or y_max <= y_min:

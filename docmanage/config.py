@@ -55,7 +55,7 @@ def load_config(config_path: str | Path) -> AppConfig:
         raw_config = yaml.safe_load(path.read_text(encoding="utf-8"))
     except yaml.YAMLError as error:
         raise ConfigError(f"YAML поврежден или не читается: {error}") from error
-    except OSError as error:
+    except (OSError, UnicodeError) as error:
         raise ConfigError(f"Не удалось прочитать файл конфигурации: {error}") from error
 
     if raw_config is None:

@@ -78,6 +78,15 @@ class OcrCrnnModel(nn.Module):
             raise OcrModelError("Батч картинок должен быть четырехмерным.")
         if images.shape[1] != self.config.input_channels:
             raise OcrModelError("Не совпал размер входа по каналам.")
+        if images.shape[0] == 0 or images.shape[2] < 16 or images.shape[3] < 4:
+            raise OcrModelError("Батч пустой или изображения слишком маленькие.")
+        if not images.is_floating_point() or not torch.isfinite(images).all():
+            raise OcrModelError("Изображения должны содержать конечные числа с плавающей точкой.")
+        if image_widths is not None:
+            if image_widths.ndim != 1 or image_widths.numel() != images.shape[0]:
+                raise OcrModelError("Ширины строк не подходят к размеру батча.")
+            if image_widths.is_floating_point() or torch.any(image_widths < 4) or torch.any(image_widths > images.shape[3]):
+                raise OcrModelError("Ширины строк выходят за границы изображений.")
 
         feature_map = self.features(images)
         if feature_map.ndim != 4 or feature_map.shape[2] != 1:

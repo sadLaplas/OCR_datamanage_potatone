@@ -201,7 +201,7 @@ def load_manifest(manifest_path: Path) -> list[RegisteredDocument]:
         raise DocumentRegistrationError(
             f"Manifest поврежден или не читается: {error.msg}"
         ) from error
-    except OSError as error:
+    except (OSError, UnicodeError) as error:
         raise DocumentRegistrationError(
             f"Не удалось прочитать manifest: {manifest_path}"
         ) from error
@@ -260,6 +260,6 @@ def _read_text_field(raw_document: dict[str, object], field_name: str) -> str:
 
 def _read_int_field(raw_document: dict[str, object], field_name: str) -> int:
     value = raw_document.get(field_name)
-    if not isinstance(value, int) or value < 0:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise ValueError(f"Поле '{field_name}' должно быть неотрицательным числом.")
     return value

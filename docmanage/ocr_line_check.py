@@ -59,6 +59,11 @@ def run_line_folder_check(
     image_paths = find_line_images(actual_images_dir)
     actual_checkpoint_path = resolve_checkpoint_path(checkpoint_path)
     ground_truth = load_ground_truth(ground_truth_path, actual_images_dir, image_paths)
+    protected_paths = {*image_paths, actual_checkpoint_path}
+    if ground_truth_path is not None:
+        protected_paths.add(Path(ground_truth_path).expanduser().resolve())
+    if Path(output_path).expanduser().resolve() in protected_paths:
+        raise OcrLineCheckError("Отчет нельзя записывать поверх входных файлов.")
     try:
         # Одни и те же веса используем для всех строк из папки.
         session = load_ocr_inference_session(actual_checkpoint_path, device_name=device_name)
@@ -163,7 +168,7 @@ def load_ground_truth(
 
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError as error:
+    except (OSError, UnicodeError) as error:
         raise OcrLineCheckError("Не получилось прочитать разметку.") from error
 
     image_names = {image_path.name for image_path in image_paths}

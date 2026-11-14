@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import asdict, dataclass, field
+from itertools import islice
 from pathlib import Path
 
 import torch
@@ -257,10 +258,11 @@ def train_one_epoch(
     model.train()
     total_loss = 0.0
     batch_count = 0
+    sample_count = 0
     total_batches = count_batches(loader, max_batches)
 
     progress = tqdm(
-        loader,
+        islice(loader, total_batches),
         total=total_batches,
         desc=f"Эпоха {epoch}/{total_epochs} Обучение",
         disable=not show_progress,
@@ -277,15 +279,18 @@ def train_one_epoch(
         loss.backward()
         optimizer.step()
 
-        total_loss += float(loss.item())
+        # Последний неполный батч учитываем по числу строк, а не как полный батч.
+        current_size = batch["images"].shape[0]
+        total_loss += float(loss.item()) * current_size
+        sample_count += current_size
         batch_count += 1
-        average_loss = total_loss / batch_count
+        average_loss = total_loss / sample_count
         progress.set_postfix(loss=f"{loss.item():.4f}", avg=f"{average_loss:.4f}")
 
     if batch_count == 0:
         raise OcrTrainingError("Train loader пустой.")
 
-    return total_loss / batch_count
+    return total_loss / sample_count
 
 
 def validate_one_epoch(
@@ -312,7 +317,7 @@ def validate_one_epoch(
     examples: list[OcrPredictionExample] = []
     total_batches = count_batches(loader, max_batches)
     progress = tqdm(
-        loader,
+        islice(loader, total_batches),
         total=total_batches,
         desc=f"Эпоха {epoch}/{total_epochs} Проверка",
         disable=not show_progress,
@@ -328,7 +333,7 @@ def validate_one_epoch(
             loss, logits, output_lengths = compute_ctc_batch_output(
                 model, batch, criterion, device
             )
-            total_loss += float(loss.item())
+            total_loss += float(loss.item()) * batch["images"].shape[0]
             batch_count += 1
 
             predictions = greedy_decode_logits(logits, output_lengths, charset)
@@ -343,7 +348,7 @@ def validate_one_epoch(
             pairs.extend(zip(targets, predictions))
             examples.extend(batch_stats["examples"])
 
-            average_loss = total_loss / batch_count
+            average_loss = total_loss / total_examples
             progress.set_postfix(loss=f"{loss.item():.4f}", avg=f"{average_loss:.4f}")
 
     if batch_count == 0:
@@ -352,7 +357,7 @@ def validate_one_epoch(
     if total_examples == 0:
         raise OcrTrainingError("Val split пустой.")
 
-    val_loss = total_loss / batch_count
+    val_loss = total_loss / total_examples
     val_cer = total_distance / max(1, total_target_chars)
     exact_match = exact_matches / total_examples
     error_matrix = build_error_matrix(pairs)
@@ -625,7 +630,7 @@ def collect_prediction_stats(
     targets: list[str],
     predictions: list[str],
 ) -> dict[str, object]:
-    if len(targets) != len(predictions):
+    if len(sample_ids) != len(targets) or len(targets) != len(predictions):
         raise OcrTrainingError("Prediction и target не совпали по размеру.")
 
     from .ocr_evaluation import levenshtein_distance

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import json
+import math
 import random
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -121,6 +121,8 @@ def generate_ocr_dataset(
     total_samples = 12 if demo else count
     generation_mode = normalize_generation_mode(mode)
     validate_generation_params(total_samples, val_ratio)
+    if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
+        raise OcrDatasetError("Seed должен быть целым неотрицательным числом.")
 
     dataset_dir = resolve_output_dir(config, output_dir)
     prepare_output_dir(dataset_dir)
@@ -200,6 +202,8 @@ def generate_ocr_dataset(
 
 
 def normalize_generation_mode(mode: str) -> str:
+    if not isinstance(mode, str):
+        raise OcrDatasetError("Режим генерации должен быть строкой.")
     normalized_mode = mode.strip().lower()
     if normalized_mode not in {"clean", "realistic"}:
         raise OcrDatasetError("Режим генерации должен быть clean или realistic.")
@@ -207,9 +211,9 @@ def normalize_generation_mode(mode: str) -> str:
 
 
 def validate_generation_params(total_samples: int, val_ratio: float) -> None:
-    if total_samples < 2:
+    if isinstance(total_samples, bool) or not isinstance(total_samples, int) or total_samples < 2:
         raise OcrDatasetError("Нужно хотя бы 2 примера.")
-    if not 0 < val_ratio < 1:
+    if isinstance(val_ratio, bool) or not isinstance(val_ratio, (int, float)) or not math.isfinite(val_ratio) or not 0 < val_ratio < 1:
         raise OcrDatasetError("val_ratio должен быть между 0 и 1.")
 
 
@@ -222,13 +226,14 @@ def resolve_output_dir(config: AppConfig, output_dir: str | Path | None) -> Path
 def prepare_output_dir(output_dir: Path) -> None:
     if output_dir.exists() and not output_dir.is_dir():
         raise OcrDatasetError(f"Папка для датасета занята файлом: {output_dir}")
+    # Старая разметка и изображения должны оставаться согласованной парой.
+    if any((output_dir / name).exists() for name in ("images", "train.jsonl", "val.jsonl", "metadata.json")):
+        raise OcrDatasetError("В папке уже есть датасет. Укажите новую папку.")
 
     try:
         output_dir.mkdir(parents=True, exist_ok=True)
     except OSError as error:
         raise OcrDatasetError(f"Не удалось создать папку: {output_dir}") from error
-
-    shutil.rmtree(output_dir / "images", ignore_errors=True)
 
 
 def load_font_choices() -> list[FontChoice]:

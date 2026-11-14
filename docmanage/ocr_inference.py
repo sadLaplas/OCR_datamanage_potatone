@@ -92,8 +92,11 @@ def run_ocr_line_inference_with_session(
     image_widths = torch.tensor([image_tensor.shape[-1]], dtype=torch.long)
 
     session.model.eval()
-    with torch.no_grad():
-        logits, output_lengths = session.model(image_tensor, image_widths)
+    try:
+        with torch.no_grad():
+            logits, output_lengths = session.model(image_tensor, image_widths)
+    except (RuntimeError, OcrModelError) as error:
+        raise OcrInferenceError("Не получилось обработать изображение строки.") from error
 
     try:
         prediction = greedy_decode_logits(logits, output_lengths, session.charset)[0]
@@ -220,6 +223,8 @@ def save_inference_result(
         return None
 
     actual_output_path = Path(output_path).expanduser().resolve()
+    if actual_output_path in {image_path.resolve(), checkpoint_path.resolve()}:
+        raise OcrInferenceError("Результат нельзя записывать поверх изображения или checkpoint.")
     payload = {
         "image_path": str(image_path),
         "checkpoint_path": str(checkpoint_path),
