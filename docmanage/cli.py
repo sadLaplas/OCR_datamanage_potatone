@@ -5,6 +5,8 @@ import platform
 import sys
 from pathlib import Path
 
+from .text_blocks import BlockGroupingError, group_page_blocks
+
 from .config import AppConfig, ConfigError, load_config, prepare_directories
 from .documents import (
     DocumentRegistrationError,
@@ -67,6 +69,11 @@ def main(argv: list[str] | None = None) -> int:
         config = load_config(args.config)
         logger = setup_logging(config.log_level)
         directory_statuses = prepare_directories(config)
+        if args.command == "group-blocks":
+            result_path = group_page_blocks(args.page_text, args.output, args.gap_factor)
+            print(f"Сохранил блоки: {result_path}")
+            print("Готово.")
+            return 0
         if args.command == "register":
             registered_documents, manifest_path = register_documents(config, args.paths)
             pdf_result = None
@@ -313,6 +320,9 @@ def main(argv: list[str] | None = None) -> int:
             line_extraction_result = None
             page_ocr_result = None
             page_image_ocr_result = None
+    except BlockGroupingError as error:
+        print(f"Не получилось объединить строки: {error}", file=sys.stderr)
+        return 1
     except ConfigError as error:
         print(f"Проблема с конфигом: {error}", file=sys.stderr)
         return 1
@@ -406,6 +416,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Путь к YAML-конфигурации.",
     )
     subparsers = parser.add_subparsers(dest="command")
+    blocks_parser = subparsers.add_parser("group-blocks", help="Объединить OCR-строки в текстовые блоки.")
+    blocks_parser.add_argument("page_text", help="Путь к page_text.json.")
+    blocks_parser.add_argument("--output", help="Папка для page_blocks.json.")
+    blocks_parser.add_argument("--gap-factor", type=float, default=0.7, help="Допустимый зазор в долях средней высоты соседних строк.")
     register_parser = subparsers.add_parser(
         "register",
         help="Добавляет файлы в manifest.",
