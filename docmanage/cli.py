@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 
 from .text_blocks import BlockGroupingError, group_page_blocks
+from .page_structure import PageStructureError
+from .text_chunking import prepare_page_text
 
 from .config import AppConfig, ConfigError, load_config, prepare_directories
 from .documents import (
@@ -69,6 +71,16 @@ def main(argv: list[str] | None = None) -> int:
         config = load_config(args.config)
         logger = setup_logging(config.log_level)
         directory_statuses = prepare_directories(config)
+        if args.command == "prepare-page-text":
+            structure_path, chunks_path, block_count, chunk_count = prepare_page_text(
+                args.page_text, args.page_blocks, args.output, args.max_chars
+            )
+            print(f"Найдено блоков: {block_count}")
+            print(f"Получено фрагментов: {chunk_count}")
+            print(f"Сохранил структуру страницы: {structure_path}")
+            print(f"Сохранил фрагменты: {chunks_path}")
+            print("Готово.")
+            return 0
         if args.command == "group-blocks":
             result_path = group_page_blocks(args.page_text, args.output, args.gap_factor)
             print(f"Сохранил блоки: {result_path}")
@@ -320,6 +332,9 @@ def main(argv: list[str] | None = None) -> int:
             line_extraction_result = None
             page_ocr_result = None
             page_image_ocr_result = None
+    except PageStructureError as error:
+        print(f"Не получилось подготовить текст страницы: {error}", file=sys.stderr)
+        return 1
     except BlockGroupingError as error:
         print(f"Не получилось объединить строки: {error}", file=sys.stderr)
         return 1
@@ -416,6 +431,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Путь к YAML-конфигурации.",
     )
     subparsers = parser.add_subparsers(dest="command")
+    prepare_parser = subparsers.add_parser(
+        "prepare-page-text", help="Собрать структуру страницы и разделить текст на фрагменты."
+    )
+    prepare_parser.add_argument("--page-text", required=True, help="Путь к page_text.json.")
+    prepare_parser.add_argument("--page-blocks", required=True, help="Путь к page_blocks.json.")
+    prepare_parser.add_argument("--output", help="Папка для структуры и фрагментов.")
+    prepare_parser.add_argument("--max-chars", type=int, default=500, help="Максимальное число символов во фрагменте.")
     blocks_parser = subparsers.add_parser("group-blocks", help="Объединить OCR-строки в текстовые блоки.")
     blocks_parser.add_argument("page_text", help="Путь к page_text.json.")
     blocks_parser.add_argument("--output", help="Папка для page_blocks.json.")
