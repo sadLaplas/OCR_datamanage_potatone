@@ -309,6 +309,62 @@ def test_cli_runs_page_ocr_from_line_manifest(tmp_path: Path) -> None:
     assert (output_dir / "page_text.txt").exists()
 
 
+def test_cli_runs_page_image_ocr(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "\n".join(
+            [
+                "project_name: docmanage-test",
+                "run_mode: test",
+                "data_dir: data",
+                "artifacts_dir: artifacts",
+                "temp_dir: tmp",
+                "log_level: INFO",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    image_path = create_document_like_image(tmp_path / "page.png")
+    _, checkpoint_path = prepare_page_ocr_cli_files(tmp_path, config_path)
+    output_dir = tmp_path / "page_run"
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "docmanage",
+            "--config",
+            str(config_path),
+            "ocr-page-image",
+            str(image_path),
+            "--checkpoint",
+            str(checkpoint_path),
+            "--output",
+            str(output_dir),
+            "--no-progress",
+        ],
+        cwd=PROJECT_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0
+    assert "Страница обработана." in result.stdout
+    assert "Открыл страницу" in result.stdout
+    assert "Ищу строки" in result.stdout
+    assert "Нашел 8 строк" in result.stdout
+    assert "Распознаю строки" in result.stdout
+    assert "Сохранил line_manifest:" in result.stdout
+    assert "Сохранил текст страницы:" in result.stdout
+    assert "Готово" in result.stdout
+    assert (output_dir / "lines" / "line_manifest.json").exists()
+    assert (output_dir / "lines" / "lines_preview.png").exists()
+    assert (output_dir / "page_text.json").exists()
+    assert (output_dir / "page_text.txt").exists()
+    assert (output_dir / "run_manifest.json").exists()
+
+
 def test_cli_generates_ocr_dataset(tmp_path: Path) -> None:
     config_path = tmp_path / "config.yaml"
     config_path.write_text(

@@ -45,6 +45,11 @@ from .ocr_line_check import (
     run_line_folder_check,
 )
 from .page_ocr import PageOcrError, PageOcrResult, run_page_ocr_from_manifest
+from .page_image_ocr import (
+    PageImageOcrError,
+    PageImageOcrResult,
+    run_page_image_ocr,
+)
 from .ocr_training import (
     OcrTrainingConfig,
     OcrTrainingError,
@@ -74,6 +79,7 @@ def main(argv: list[str] | None = None) -> int:
             line_check_result = None
             line_extraction_result = None
             page_ocr_result = None
+            page_image_ocr_result = None
         elif args.command == "ingest-pdf":
             pdf_result = ingest_pdf(config, args.source)
             registered_documents = []
@@ -87,6 +93,7 @@ def main(argv: list[str] | None = None) -> int:
             line_check_result = None
             line_extraction_result = None
             page_ocr_result = None
+            page_image_ocr_result = None
         elif args.command == "ingest-image":
             image_result = ingest_image(config, args.source)
             registered_documents = []
@@ -100,6 +107,7 @@ def main(argv: list[str] | None = None) -> int:
             line_check_result = None
             line_extraction_result = None
             page_ocr_result = None
+            page_image_ocr_result = None
         elif args.command == "preprocess-image":
             preprocess_result = preprocess_image(config, args.source)
             registered_documents = []
@@ -113,6 +121,7 @@ def main(argv: list[str] | None = None) -> int:
             line_check_result = None
             line_extraction_result = None
             page_ocr_result = None
+            page_image_ocr_result = None
         elif args.command == "extract-lines":
             line_extraction_result = extract_page_lines(
                 config,
@@ -135,6 +144,7 @@ def main(argv: list[str] | None = None) -> int:
             inference_result = None
             line_check_result = None
             page_ocr_result = None
+            page_image_ocr_result = None
         elif args.command == "ocr-page-lines":
             page_ocr_result = run_page_ocr_from_manifest(
                 manifest_path=args.manifest,
@@ -154,6 +164,33 @@ def main(argv: list[str] | None = None) -> int:
             inference_result = None
             line_check_result = None
             line_extraction_result = None
+            page_image_ocr_result = None
+        elif args.command == "ocr-page-image":
+            page_image_ocr_result = run_page_image_ocr(
+                config,
+                image_path=args.image,
+                checkpoint_path=args.checkpoint,
+                output_dir=args.output,
+                line_params=LineExtractionParams(
+                    min_line_height=args.min_line_height,
+                    padding=args.padding,
+                    threshold=args.threshold,
+                ),
+                device_name=args.device,
+                show_progress=not args.no_progress,
+            )
+            registered_documents = []
+            manifest_path = config.manifest_path
+            pdf_result = None
+            image_result = None
+            preprocess_result = None
+            dataset_result = None
+            model_check_result = None
+            training_result = None
+            inference_result = None
+            line_check_result = None
+            line_extraction_result = None
+            page_ocr_result = None
         elif args.command == "generate-ocr-data":
             dataset_result = generate_ocr_dataset(
                 config,
@@ -175,6 +212,7 @@ def main(argv: list[str] | None = None) -> int:
             line_check_result = None
             line_extraction_result = None
             page_ocr_result = None
+            page_image_ocr_result = None
         elif args.command == "check-ocr-model":
             model_check_result = run_ocr_model_check(
                 config,
@@ -193,6 +231,7 @@ def main(argv: list[str] | None = None) -> int:
             line_check_result = None
             line_extraction_result = None
             page_ocr_result = None
+            page_image_ocr_result = None
         elif args.command == "train-ocr":
             training_result = run_ocr_training(
                 config,
@@ -220,6 +259,7 @@ def main(argv: list[str] | None = None) -> int:
             line_check_result = None
             line_extraction_result = None
             page_ocr_result = None
+            page_image_ocr_result = None
         elif args.command == "ocr-infer-line":
             inference_result = run_ocr_line_inference(
                 image_path=args.image,
@@ -238,6 +278,7 @@ def main(argv: list[str] | None = None) -> int:
             line_check_result = None
             line_extraction_result = None
             page_ocr_result = None
+            page_image_ocr_result = None
         elif args.command == "check-ocr-lines":
             line_check_result = run_line_folder_check(
                 images_dir=args.images,
@@ -257,6 +298,7 @@ def main(argv: list[str] | None = None) -> int:
             inference_result = None
             line_extraction_result = None
             page_ocr_result = None
+            page_image_ocr_result = None
         else:
             registered_documents = []
             manifest_path = config.manifest_path
@@ -270,6 +312,7 @@ def main(argv: list[str] | None = None) -> int:
             line_check_result = None
             line_extraction_result = None
             page_ocr_result = None
+            page_image_ocr_result = None
     except ConfigError as error:
         print(f"Проблема с конфигом: {error}", file=sys.stderr)
         return 1
@@ -306,6 +349,9 @@ def main(argv: list[str] | None = None) -> int:
     except PageOcrError as error:
         print(f"Не получилось распознать страницу: {error}", file=sys.stderr)
         return 1
+    except PageImageOcrError as error:
+        print(f"Не получилось обработать страницу: {error}", file=sys.stderr)
+        return 1
 
     if args.command == "register":
         logger.info("Файлы добавлены.")
@@ -325,6 +371,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command == "ocr-page-lines":
         logger.info("Страница распознана.")
         print(render_page_ocr_report(page_ocr_result))
+    elif args.command == "ocr-page-image":
+        logger.info("Страница обработана.")
+        print(render_page_image_ocr_report(page_image_ocr_result))
     elif args.command == "generate-ocr-data":
         logger.info("Готово.")
         print(render_dataset_report(dataset_result))
@@ -446,6 +495,52 @@ def build_parser() -> argparse.ArgumentParser:
         help="Устройство: cpu, cuda, mps или auto.",
     )
     page_ocr_parser.add_argument(
+        "--no-progress",
+        action="store_true",
+        help="Не показывать progress bar.",
+    )
+    page_image_ocr_parser = subparsers.add_parser(
+        "ocr-page-image",
+        help="Выделить строки и распознать одну страницу.",
+    )
+    page_image_ocr_parser.add_argument(
+        "image",
+        help="Путь к PNG/JPG/JPEG с одной страницей.",
+    )
+    page_image_ocr_parser.add_argument(
+        "--checkpoint",
+        required=True,
+        help="Путь к checkpoint.",
+    )
+    page_image_ocr_parser.add_argument(
+        "--output",
+        default=None,
+        help="Куда сохранить результат.",
+    )
+    page_image_ocr_parser.add_argument(
+        "--min-line-height",
+        type=int,
+        default=6,
+        help="Минимальная высота строки.",
+    )
+    page_image_ocr_parser.add_argument(
+        "--padding",
+        type=int,
+        default=4,
+        help="Отступ вокруг строки.",
+    )
+    page_image_ocr_parser.add_argument(
+        "--threshold",
+        type=int,
+        default=None,
+        help="Порог бинаризации от 0 до 255.",
+    )
+    page_image_ocr_parser.add_argument(
+        "--device",
+        default="cpu",
+        help="Устройство: cpu, cuda, mps или auto.",
+    )
+    page_image_ocr_parser.add_argument(
         "--no-progress",
         action="store_true",
         help="Не показывать progress bar.",
@@ -747,6 +842,34 @@ def render_page_ocr_report(result: PageOcrResult | None) -> str:
 
     lines.append(f"Сохранил результат: {result.json_path}")
     lines.append(f"Сохранил текст: {result.text_path}")
+    return "\n".join(lines)
+
+
+def render_page_image_ocr_report(result: PageImageOcrResult | None) -> str:
+    if result is None:
+        return "Страница пока не обработана."
+
+    lines = [
+        "Открыл страницу",
+        f"Файл: {result.source_image_path}",
+        "Ищу строки",
+        f"Нашел {result.line_count} строк",
+        "Загружаю модель",
+        f"Checkpoint: {result.checkpoint_path}",
+        "Распознаю строки",
+        f"Распознано строк: {result.recognized_line_count}",
+    ]
+
+    if result.failed_line_count:
+        lines.append(f"Не получилось распознать {result.failed_line_count} строки")
+        lines.append("Остальные строки сохранены")
+
+    lines.append(f"Сохранил line_manifest: {result.line_manifest_path}")
+    lines.append(f"Сохранил preview: {result.preview_path}")
+    lines.append(f"Сохранил текст страницы: {result.page_text_json_path}")
+    lines.append(f"Сохранил простой текст: {result.page_text_txt_path}")
+    lines.append(f"Сохранил run_manifest: {result.run_manifest_path}")
+    lines.append("Готово")
     return "\n".join(lines)
 
 
