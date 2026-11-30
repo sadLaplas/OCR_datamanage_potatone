@@ -32,6 +32,7 @@ def test_search_help(capsys):
         main(["search", "--help"])
     help_text = capsys.readouterr().out
     assert all(arg in help_text for arg in ("--chunks", "--query", "--top-k", "--output"))
+    assert all(arg in help_text for arg in ("--algorithm", "--tokenizer", "--k1", "--b"))
 
 
 def test_search_cli_ranks_saves_and_preserves_input(chunks, tmp_path, capsys):
@@ -44,6 +45,8 @@ def test_search_cli_ranks_saves_and_preserves_input(chunks, tmp_path, capsys):
     assert "Фрагментов для поиска: 3" in console
     assert "Сходство: 1.0000" in console and str(output) in console
     report = json.loads(output.read_bytes())
+    assert report["algorithm"] == "tfidf_cosine" and report["tokenizer"] == "basic"
+    assert "parameters" not in report
     assert report["query"] == '  "Python"  '
     assert report["query_tokens"] == ["python"]
     assert report["corpus_chunk_count"] == 4
@@ -180,3 +183,60 @@ def test_search_does_not_expand_terms(prepared_page, query, capsys):
     *_, chunks = prepared_page
     assert main(["search", "--chunks", str(chunks), "--query", query]) == 0
     assert "Подходящие фрагменты не найдены" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("algorithm", ["tfidf", "bm25"])
+@pytest.mark.parametrize("tokenizer", ["basic", "stem"])
+def test_search_modes_keep_sources_and_tokenize_the_query(prepared_page, tmp_path, capsys, algorithm, tokenizer):
+    *_, chunks = prepared_page
+    output = tmp_path / "modes.json"
+    args = ["search", "--chunks", str(chunks), "--query", "проверкой OCR", "--algorithm", algorithm,
+            "--tokenizer", tokenizer, "--output", str(output)]
+    assert main(args) == 0
+    report = json.loads(output.read_bytes())
+    assert report["algorithm"] == ("bm25" if algorithm == "bm25" else "tfidf_cosine")
+    assert report["tokenizer"] == tokenizer
+    assert report["query_tokens"] == ["проверк" if tokenizer == "stem" else "проверкой", "ocr"]
+    result, = report["results"]
+    assert result["rank"] == 1
+    record = json.loads(chunks.read_bytes())["chunks"][1]
+    assert {key: result[key] for key in record} == record
+    console = capsys.readouterr().out
+    if algorithm == "bm25":
+        assert report["parameters"] == {"k1": 1.5, "b": 0.75}
+        assert "Оценка BM25" in console
+    else:
+        assert "parameters" not in report
+        assert "Сходство" in console
+
+
+@pytest.mark.parametrize("option,value", [("--k1", "0"), ("--b", "0")])
+def test_bm25_parameters_are_used(chunks, tmp_path, option, value):
+    base = ["search", "--chunks", str(chunks), "--query", "python", "--algorithm", "bm25", "--output"]
+    first, second = tmp_path / "default.json", tmp_path / "changed.json"
+    assert main([*base, str(first)]) == 0
+    assert main([*base, str(second), option, value]) == 0
+    default, changed = [json.loads(path.read_bytes()) for path in (first, second)]
+    assert changed["parameters"][option[2:]] == float(value)
+    assert changed["results"] != default["results"]
+
+
+@pytest.mark.parametrize("options,message", [
+    (["--algorithm", "other"], "Неизвестный алгоритм"),
+    (["--tokenizer", "other"], "basic или stem"),
+    (["--k1", "1.5"], "только для BM25"),
+    (["--algorithm", "tfidf", "--b", "0.75"], "только для BM25"),
+    (["--algorithm", "bm25", "--b", "1.1"], "от 0 до 1"),
+    (["--algorithm", "bm25", "--k1", "NaN"], "конечным числом"),
+    (["--algorithm", "bm25", "--k1", "abc"], "должен быть числом"),
+])
+def test_search_rejects_wrong_mode_or_parameters(chunks, capsys, options, message):
+    assert main(["search", "--chunks", str(chunks), "--query", "python", *options]) == 1
+    assert message in capsys.readouterr().err
+
+
+def test_bm25_without_matches(chunks, tmp_path):
+    output = tmp_path / "report.json"
+    assert main(["search", "--chunks", str(chunks), "--query", "мореплаватель",
+                 "--algorithm", "bm25", "--output", str(output)]) == 0
+    assert json.loads(output.read_bytes())["results"] == []

@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from stat import S_ISREG
 
+from .bm25_search import DEFAULT_B, DEFAULT_K1, Bm25Index
 from .page_structure import PageStructureError, read_page_json, save_page_json
 from .search_corpus import SearchCorpus, load_search_corpus, tokenize
 from .text_chunking import line_ranges
@@ -78,23 +79,37 @@ def check_sources(corpus: SearchCorpus) -> Path | None:
     return source_path
 
 
+def build_search_index(
+    corpus: SearchCorpus, algorithm: str, k1: float | None = None, b: float | None = None,
+) -> TfidfIndex | Bm25Index:
+    if algorithm == "tfidf":
+        if k1 is not None or b is not None:
+            raise SearchError("Параметры k1 и b используются только для BM25.")
+        return TfidfIndex(corpus)
+    if algorithm == "bm25":
+        return Bm25Index(corpus, DEFAULT_K1 if k1 is None else k1, DEFAULT_B if b is None else b)
+    raise SearchError("Неизвестный алгоритм поиска: выберите tfidf или bm25.")
+
+
 def search_page_chunks(
     chunks_path: str | Path, query: str, top_k: int = 5, output: str | Path | None = None,
+    *, algorithm: str = "tfidf", tokenizer: str = "basic", k1: float | None = None, b: float | None = None,
 ) -> dict:
     validate_top_k(top_k)
     if not query.strip():
         raise SearchError("Введите поисковый запрос.")
-    tokens = tokenize(query)
+    tokens = tokenize(query, tokenizer)
     if not tokens:
         raise SearchError("В запросе нет слов или чисел.")
 
-    corpus = load_search_corpus(chunks_path)
+    corpus = load_search_corpus(chunks_path, tokenizer)
     source_path = check_sources(corpus)
-    index = TfidfIndex(corpus)
+    index = build_search_index(corpus, algorithm, k1, b)
     results = index.search_tokens(tokens, top_k)
     report = {
         "schema_version": 1,
-        "algorithm": "tfidf_cosine",
+        "algorithm": "bm25" if algorithm == "bm25" else "tfidf_cosine",
+        "tokenizer": corpus.tokenizer,
         "source_chunks": str(corpus.path),
         **corpus.source,
         "query": query,
@@ -105,6 +120,8 @@ def search_page_chunks(
         "result_count": len(results),
         "results": results,
     }
+    if isinstance(index, Bm25Index):
+        report["parameters"] = {"k1": index.k1, "b": index.b}
     if output is not None:
         try:
             output_path = Path(output).expanduser()

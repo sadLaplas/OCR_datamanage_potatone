@@ -78,7 +78,23 @@ def main(argv: list[str] | None = None) -> int:
                 top_k = int(args.top_k)
             except ValueError as error:
                 raise SearchError("Число результатов должно быть целым и больше нуля.") from error
-            report = search_page_chunks(args.chunks, args.query, top_k, args.output)
+            if args.algorithm != "bm25" and (args.k1 is not None or args.b is not None):
+                raise SearchError("Параметры k1 и b используются только для BM25.")
+            parameters = {}
+            for name in ("k1", "b"):
+                value = getattr(args, name)
+                if value is not None:
+                    try:
+                        parameters[name] = float(value)
+                    except ValueError as error:
+                        raise SearchError(f"Параметр {name} должен быть числом.") from error
+            report = search_page_chunks(
+                args.chunks, args.query, top_k, args.output,
+                algorithm=args.algorithm, tokenizer=args.tokenizer, **parameters,
+            )
+            is_bm25 = report["algorithm"] == "bm25"
+            print("Алгоритм: BM25" if is_bm25 else "Алгоритм: TF-IDF")
+            print(f"Обработка текста: {report['tokenizer']}")
             print(f"Фрагментов в файле: {report['corpus_chunk_count']}")
             print(f"Фрагментов для поиска: {report['indexed_chunk_count']}")
             print(f"Запрос: {report['query']}")
@@ -89,7 +105,8 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(f"Найдено результатов: {report['result_count']}")
             for item in report["results"]:
-                print(f"{item['rank']}. Сходство: {item['score']:.4f}")
+                label = "Оценка BM25" if is_bm25 else "Сходство"
+                print(f"{item['rank']}. {label}: {item['score']:.4f}")
                 print(f"   Фрагмент: {item['chunk_id']}; блок: {item['block_id']}")
                 print(f"   Текст: {item['text']}")
             if args.output is not None:
@@ -464,6 +481,10 @@ def build_parser() -> argparse.ArgumentParser:
     search_parser.add_argument("--query", required=True, help="Слова для поиска.")
     search_parser.add_argument("--top-k", default="5", help="Максимальное число результатов.")
     search_parser.add_argument("--output", help="Путь для сохранения результатов в JSON.")
+    search_parser.add_argument("--algorithm", default="tfidf", help="Алгоритм: tfidf или bm25 (по умолчанию tfidf).")
+    search_parser.add_argument("--tokenizer", default="basic", help="Обработка текста: basic или stem (по умолчанию basic).")
+    search_parser.add_argument("--k1", help="Влияние повторений слова в BM25 (по умолчанию 1.5).")
+    search_parser.add_argument("--b", help="Влияние длины фрагмента в BM25 (по умолчанию 0.75).")
     prepare_parser = subparsers.add_parser(
         "prepare-page-text", help="Собрать структуру страницы и разделить текст на фрагменты."
     )
