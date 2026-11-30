@@ -4,33 +4,21 @@ from pathlib import Path
 import pytest
 
 from docmanage.search_corpus import load_search_corpus
-from docmanage.tfidf_search import TfidfIndex, validate_top_k
+from docmanage.search_evaluation import summarize_rankings
+from docmanage.tfidf_search import TfidfIndex
 
 
 FIXTURES = Path(__file__).with_name("search_fixtures")
 
 
 def evaluate_rankings(cases, top_k):
-    validate_top_k(top_k)
-    ranks = []
-    empty_expected = []
-    for relevant, retrieved in cases:
-        if any(not isinstance(ids, (list, tuple)) or any(not isinstance(item, str) or not item.strip() for item in ids)
-               or len(set(ids)) != len(ids) for ids in (relevant, retrieved)):
-            raise ValueError("Нужны списки уникальных идентификаторов.")
-        top = retrieved[:top_k]
-        if not relevant:
-            empty_expected.append(not top)
-            continue
-        relevant_ids = set(relevant)
-        ranks.append(next((rank for rank, item in enumerate(top, start=1) if item in relevant_ids), 0))
-
+    metrics = summarize_rankings(cases, top_k)
     return {
-        "labeled_query_count": len(ranks),
-        "hit_rate": sum(rank > 0 for rank in ranks) / len(ranks) if ranks else None,
-        "mrr": sum(1 / rank for rank in ranks if rank) / len(ranks) if ranks else None,
-        "no_match_count": len(empty_expected),
-        "correct_no_match_count": sum(empty_expected),
+        "labeled_query_count": metrics["positive_count"],
+        "hit_rate": metrics["hit_rate"],
+        "mrr": metrics["mrr"],
+        "no_match_count": metrics["negative_count"],
+        "correct_no_match_count": metrics["empty_count"],
     }
 
 

@@ -10,6 +10,7 @@ from .page_structure import PageStructureError
 from .text_chunking import prepare_page_text
 from .search import search_page_chunks
 from .search_corpus import SearchCorpusError
+from .search_evaluation import evaluate_search
 from .tfidf_search import SearchError
 
 from .config import AppConfig, ConfigError, load_config, prepare_directories
@@ -73,6 +74,18 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config(args.config)
         logger = setup_logging(config.log_level)
+        if args.command == "evaluate-search":
+            report = evaluate_search(args.chunks, args.queries, args.output)
+            print(f"Проверено запросов: {report['query_count']}")
+            for split in ("dev", "test"):
+                print(f"Набор: {split}")
+                for item in report["configurations"]:
+                    metrics = item["splits"][split]["metrics"]["5"]
+                    print(f"{item['algorithm'].upper()} + {item['tokenizer']}: "
+                          f"Hit Rate@5 {metrics['hit_rate']:.3f}, MRR@5 {metrics['mrr']:.3f}, "
+                          f"Precision@5 {metrics['precision']:.3f}, Recall@5 {metrics['recall']:.3f}")
+            print(f"Отчёт сохранён: {args.output}")
+            return 0
         if args.command == "search":
             try:
                 top_k = int(args.top_k)
@@ -485,6 +498,10 @@ def build_parser() -> argparse.ArgumentParser:
     search_parser.add_argument("--tokenizer", default="basic", help="Обработка текста: basic или stem (по умолчанию basic).")
     search_parser.add_argument("--k1", help="Влияние повторений слова в BM25 (по умолчанию 1.5).")
     search_parser.add_argument("--b", help="Влияние длины фрагмента в BM25 (по умолчанию 0.75).")
+    evaluation_parser = subparsers.add_parser("evaluate-search", help="Сравнить поиск на размеченных запросах.")
+    evaluation_parser.add_argument("--chunks", required=True, help="Путь к page_chunks.json.")
+    evaluation_parser.add_argument("--queries", required=True, help="Путь к JSON с разметкой запросов.")
+    evaluation_parser.add_argument("--output", default="search_comparison.json", help="Путь к JSON-отчёту.")
     prepare_parser = subparsers.add_parser(
         "prepare-page-text", help="Собрать структуру страницы и разделить текст на фрагменты."
     )
