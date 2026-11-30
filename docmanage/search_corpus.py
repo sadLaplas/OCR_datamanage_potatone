@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from unicodedata import normalize
+
+
+class SearchCorpusError(ValueError):
+    pass
+
+
+SOURCE_FIELDS = ("source_structure", "source_image", "page_id", "document_id")
+INVALID_UNICODE = re.compile(r"[\ud800-\udfff]")
+
+
+@dataclass(frozen=True, slots=True)
+class SearchCorpus:
+    path: Path
+    source: dict[str, str]
+    chunks: tuple[dict, ...]
+    excluded_chunk_ids: tuple[str, ...]
+    max_chars: int | None
+
+
+def tokenize(text: str) -> tuple[str, ...]:
+    # Нормализация нужна только для поиска; исходный текст не меняем.
+    search_text = normalize("NFC", text.casefold()).replace("ё", "е")
+    return tuple(re.findall(r"[^\W_]+", search_text))
+
+
+def read_source(record: dict) -> dict[str, str]:
+    source = {}
+    for key in SOURCE_FIELDS:
+        if key not in record:
+            continue
+        value = record[key]
+        if not valid_id(value):
+            raise SearchCorpusError(f"Некорректное поле {key}.")
+        source[key] = value
+    return source
+
+
+def valid_id(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip()) and "\x00" not in value and not INVALID_UNICODE.search(value)
+
+
+def load_search_corpus(chunks_path: str | Path) -> SearchCorpus:
+    try:
+        path = Path(chunks_path).expanduser().resolve()
+    except (OSError, ValueError, RuntimeError) as error:
+        raise SearchCorpusError("Некорректный путь к файлу с фрагментами.") from error
+    try:
+        if not path.is_file():
+            raise FileNotFoundError
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as error:
+        raise SearchCorpusError(f"Нужен файл с фрагментами: {path}") from error
+    except (OSError, ValueError, RecursionError) as error:
+        raise SearchCorpusError("Не удалось прочитать JSON с фрагментами.") from error
+
+    if not isinstance(payload, dict) or not isinstance(payload.get("chunks"), list):
+        raise SearchCorpusError("В файле нужен список chunks.")
+    records = payload["chunks"]
+    if "schema_version" in payload and (type(payload["schema_version"]) is not int or payload["schema_version"] != 1):
+        raise SearchCorpusError("Эта версия файла с фрагментами не поддерживается.")
+    if "chunk_count" in payload and (type(payload["chunk_count"]) is not int or payload["chunk_count"] != len(records)):
+        raise SearchCorpusError("Число фрагментов не совпало с данными.")
+    limit = payload.get("max_chars")
+    if "max_chars" in payload and (type(limit) is not int or limit <= 0):
+        raise SearchCorpusError("Некорректное ограничение длины фрагмента.")
+
+    chunks = []
+    excluded = []
+    seen = set()
+    source = read_source(payload)
+    for number, record in enumerate(records, start=1):
+        label = f"Фрагмент {number}"
+        if not isinstance(record, dict):
+            raise SearchCorpusError(f"{label}: нужна запись с текстом и границами.")
+        for key in ("chunk_id", "block_id"):
+            if not valid_id(record.get(key)):
+                raise SearchCorpusError(f"{label}: нужен {key}.")
+        chunk_id = record["chunk_id"]
+        if chunk_id in seen:
+            raise SearchCorpusError(f"Повторяется идентификатор: {chunk_id}")
+        seen.add(chunk_id)
+        text = record.get("text")
+        start, end = record.get("start_char"), record.get("end_char")
+        if not isinstance(text, str):
+            raise SearchCorpusError(f"{label}: текст должен быть строкой.")
+        if INVALID_UNICODE.search(text):
+            raise SearchCorpusError(f"{label}: текст содержит некорректный символ.")
+        if (type(start) is not int or type(end) is not int or start < 0
+                or end - start != len(text) or (limit is not None and len(text) > limit)):
+            raise SearchCorpusError(f"{label}: неверные границы текста.")
+        item = {**source, **read_source(record)}
+        for key in ("chunk_id", "block_id", "text", "start_char", "end_char"):
+            item[key] = record[key]
+        if "line_ids" in record:
+            line_ids = record["line_ids"]
+            if (not isinstance(line_ids, list)
+                    or any(not valid_id(value) for value in line_ids)
+                    or len(line_ids) != len(set(line_ids))):
+                raise SearchCorpusError(f"{label}: неверные ссылки на строки.")
+            item["line_ids"] = line_ids
+        item["tokens"] = tokenize(text)
+        if not item["tokens"]:
+            excluded.append(chunk_id)
+        chunks.append(item)
+    return SearchCorpus(path, source, tuple(chunks), tuple(excluded), limit)
