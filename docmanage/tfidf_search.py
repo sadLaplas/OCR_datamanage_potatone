@@ -66,6 +66,7 @@ def validate_top_k(top_k: int) -> None:
 
 class TfidfIndex:
     def __init__(self, corpus: SearchCorpus) -> None:
+        self.tokenizer = corpus.tokenizer
         chunks = [chunk for chunk in corpus.chunks if chunk["tokens"]]
         self.indexed_chunk_count = len(chunks)
         frequencies = document_frequency([chunk["tokens"] for chunk in chunks])
@@ -77,7 +78,7 @@ class TfidfIndex:
             self._entries.append((source, vector, vector_norm(vector)))
 
     def search(self, query: str, top_k: int = 5) -> list[dict]:
-        return self.search_tokens(tokenize(query), top_k)
+        return self.search_tokens(tokenize(query, self.tokenizer), top_k)
 
     def search_tokens(self, tokens: Sequence[str], top_k: int = 5) -> list[dict]:
         validate_top_k(top_k)

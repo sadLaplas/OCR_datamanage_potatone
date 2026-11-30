@@ -13,6 +13,14 @@ class SearchCorpusError(ValueError):
 
 SOURCE_FIELDS = ("source_structure", "source_image", "page_id", "document_id")
 INVALID_UNICODE = re.compile(r"[\ud800-\udfff]")
+RUSSIAN_WORD = re.compile(r"[а-я]+")
+TOKENIZER_MODES = ("basic", "stem")
+RUSSIAN_ENDINGS = (
+    "иями", "ами", "ями", "ого", "его", "ыми", "ими", "ием", "ией",
+    "ам", "ям", "ах", "ях", "ом", "ем", "ым", "им", "ой", "ей", "ов", "ев",
+    "ие", "ия", "ию", "ый", "ий", "ая", "яя", "ое", "ее", "ые", "ью",
+    "а", "я", "ы", "и", "у", "ю", "е", "о", "ь",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,12 +30,29 @@ class SearchCorpus:
     chunks: tuple[dict, ...]
     excluded_chunk_ids: tuple[str, ...]
     max_chars: int | None
+    tokenizer: str = "basic"
 
 
-def tokenize(text: str) -> tuple[str, ...]:
+def stem_russian_word(token: str) -> str:
+    if RUSSIAN_WORD.fullmatch(token):
+        for ending in RUSSIAN_ENDINGS:
+            # Снимаем только одно окончание, оставляя хотя бы четыре буквы.
+            if len(token) - len(ending) >= 4 and token.endswith(ending):
+                return token[:-len(ending)]
+    return token
+
+
+def validate_tokenizer(mode: str) -> None:
+    if mode not in TOKENIZER_MODES:
+        raise SearchCorpusError("Режим обработки текста: basic или stem.")
+
+
+def tokenize(text: str, mode: str = "basic") -> tuple[str, ...]:
+    validate_tokenizer(mode)
     # Нормализация нужна только для поиска; исходный текст не меняем.
     search_text = normalize("NFC", text.casefold()).replace("ё", "е")
-    return tuple(re.findall(r"[^\W_]+", search_text))
+    tokens = re.findall(r"[^\W_]+", search_text)
+    return tuple(map(stem_russian_word, tokens)) if mode == "stem" else tuple(tokens)
 
 
 def read_source(record: dict) -> dict[str, str]:
@@ -46,7 +71,8 @@ def valid_id(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip()) and "\x00" not in value and not INVALID_UNICODE.search(value)
 
 
-def load_search_corpus(chunks_path: str | Path) -> SearchCorpus:
+def load_search_corpus(chunks_path: str | Path, tokenizer: str = "basic") -> SearchCorpus:
+    validate_tokenizer(tokenizer)
     try:
         path = Path(chunks_path).expanduser().resolve()
     except (OSError, ValueError, RuntimeError) as error:
@@ -105,8 +131,8 @@ def load_search_corpus(chunks_path: str | Path) -> SearchCorpus:
                     or len(line_ids) != len(set(line_ids))):
                 raise SearchCorpusError(f"{label}: неверные ссылки на строки.")
             item["line_ids"] = line_ids
-        item["tokens"] = tokenize(text)
+        item["tokens"] = tokenize(text, tokenizer)
         if not item["tokens"]:
             excluded.append(chunk_id)
         chunks.append(item)
-    return SearchCorpus(path, source, tuple(chunks), tuple(excluded), limit)
+    return SearchCorpus(path, source, tuple(chunks), tuple(excluded), limit, tokenizer)
