@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "chunk_count": 10,
+  "max_chars": 500,
+  "chunks": [
+    {"chunk_id":"chunk_0001","block_id":"block_0001","start_char":0,"end_char":87,"line_ids":["line_0001"],"text":"Машинное обучение находит закономерности в данных и строит прогнозы для новых примеров."},
+    {"chunk_id":"chunk_0002","block_id":"block_0002","start_char":0,"end_char":83,"line_ids":["line_0002"],"text":"Нейронные сети состоят из слоёв. Машинное обучение подбирает веса сети на примерах."},
+    {"chunk_id":"chunk_0003","block_id":"block_0003","start_char":0,"end_char":83,"line_ids":["line_0003"],"text":"Базы данных хранят записи в таблицах. Индексы ускоряют поиск по выбранным столбцам."},
+    {"chunk_id":"chunk_0004","block_id":"block_0004","start_char":0,"end_char":87,"line_ids":["line_0004"],"text":"Сортировка массива меняет порядок элементов. Сортировка слиянием делит массив на части."},
+    {"chunk_id":"chunk_0005","block_id":"block_0005","start_char":0,"end_char":72,"line_ids":["line_0005"],"text":"Объект объединяет данные и методы. Класс задаёт общие свойства объектов."},
+    {"chunk_id":"chunk_0006","block_id":"block_0006","start_char":0,"end_char":84,"line_ids":["line_0006"],"text":"Протокол TCP доставляет данные в правильном порядке и запрашивает потерянные пакеты."},
+    {"chunk_id":"chunk_0007","block_id":"block_0007","start_char":0,"end_char":90,"line_ids":["line_0007"],"text":"При обработке изображений фильтр уменьшает шум. Бинаризация отделяет тёмный текст от фона."},
+    {"chunk_id":"chunk_0008","block_id":"block_0008","start_char":0,"end_char":86,"line_ids":["line_0008"],"text":"Python uses an interpreter. A dictionary maps keys to values and supports fast lookup."},
+    {"chunk_id":"chunk_0009","block_id":"block_0009","start_char":0,"end_char":87,"line_ids":["line_0009"],"text":"OCR превращает изображение строки в текст. Распознавание текста сравнивают с разметкой."},
+    {"chunk_id":"chunk_0010","block_id":"block_0010","start_char":0,"end_char":90,"line_ids":["line_0010"],"text":"Выборочное среднее оценивает центр распределения, а дисперсия показывает разброс значений."}
+  ]
+}

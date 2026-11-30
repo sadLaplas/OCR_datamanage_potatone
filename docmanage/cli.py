@@ -8,6 +8,9 @@ from pathlib import Path
 from .text_blocks import BlockGroupingError, group_page_blocks
 from .page_structure import PageStructureError
 from .text_chunking import prepare_page_text
+from .search import search_page_chunks
+from .search_corpus import SearchCorpusError
+from .tfidf_search import SearchError
 
 from .config import AppConfig, ConfigError, load_config, prepare_directories
 from .documents import (
@@ -70,6 +73,28 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config(args.config)
         logger = setup_logging(config.log_level)
+        if args.command == "search":
+            try:
+                top_k = int(args.top_k)
+            except ValueError as error:
+                raise SearchError("Число результатов должно быть целым и больше нуля.") from error
+            report = search_page_chunks(args.chunks, args.query, top_k, args.output)
+            print(f"Фрагментов в файле: {report['corpus_chunk_count']}")
+            print(f"Фрагментов для поиска: {report['indexed_chunk_count']}")
+            print(f"Запрос: {report['query']}")
+            if not report["indexed_chunk_count"]:
+                print("В файле нет фрагментов со словами или числами.")
+            if not report["results"]:
+                print("Подходящие фрагменты не найдены.")
+            else:
+                print(f"Найдено результатов: {report['result_count']}")
+            for item in report["results"]:
+                print(f"{item['rank']}. Сходство: {item['score']:.4f}")
+                print(f"   Фрагмент: {item['chunk_id']}; блок: {item['block_id']}")
+                print(f"   Текст: {item['text']}")
+            if args.output is not None:
+                print(f"Результаты сохранены: {args.output}")
+            return 0
         directory_statuses = prepare_directories(config)
         if args.command == "prepare-page-text":
             structure_path, chunks_path, block_count, chunk_count = prepare_page_text(
@@ -332,6 +357,9 @@ def main(argv: list[str] | None = None) -> int:
             line_extraction_result = None
             page_ocr_result = None
             page_image_ocr_result = None
+    except (SearchCorpusError, SearchError) as error:
+        print(f"Не получилось выполнить поиск: {error}", file=sys.stderr)
+        return 1
     except PageStructureError as error:
         print(f"Не получилось подготовить текст страницы: {error}", file=sys.stderr)
         return 1
@@ -431,6 +459,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Путь к YAML-конфигурации.",
     )
     subparsers = parser.add_subparsers(dest="command")
+    search_parser = subparsers.add_parser("search", help="Найти текстовые фрагменты по словам запроса.")
+    search_parser.add_argument("--chunks", required=True, help="Путь к page_chunks.json.")
+    search_parser.add_argument("--query", required=True, help="Слова для поиска.")
+    search_parser.add_argument("--top-k", default="5", help="Максимальное число результатов.")
+    search_parser.add_argument("--output", help="Путь для сохранения результатов в JSON.")
     prepare_parser = subparsers.add_parser(
         "prepare-page-text", help="Собрать структуру страницы и разделить текст на фрагменты."
     )

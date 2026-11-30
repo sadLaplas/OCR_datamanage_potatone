@@ -1,0 +1,14 @@
+{
+  "top_k": 3,
+  "queries": [
+    {"query":"машинное обучение","relevant":["chunk_0001","chunk_0002"]},
+    {"query":"базы данных","relevant":["chunk_0003"]},
+    {"query":"сортировка массива","relevant":["chunk_0004"]},
+    {"query":"tCp","relevant":["chunk_0006"]},
+    {"query":"бинаризация нейтрино","relevant":["chunk_0007"]},
+    {"query":"PYTHON dictionary","relevant":["chunk_0008"]},
+    {"query":"распознавание текста OCR","relevant":["chunk_0009"]},
+    {"query":"дисперсия","relevant":["chunk_0010"]},
+    {"query":"морская навигация","relevant":[]}
+  ]
+}
