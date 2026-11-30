@@ -64,6 +64,15 @@ def validate_top_k(top_k: int) -> None:
         raise SearchError("Число результатов должно быть целым и больше нуля.")
 
 
+def rank_matches(matches: list[tuple[float, dict]], top_k: int) -> list[dict]:
+    # Стабильная сортировка оставляет порядок корпуса при равных оценках.
+    matches.sort(key=lambda match: match[0], reverse=True)
+    return [
+        {**deepcopy(source), "rank": rank, "score": score}
+        for rank, (score, source) in enumerate(matches[:top_k], start=1)
+    ]
+
+
 class TfidfIndex:
     def __init__(self, corpus: SearchCorpus) -> None:
         self.tokenizer = corpus.tokenizer
@@ -91,9 +100,4 @@ class TfidfIndex:
             score = cosine_similarity(query_vector, vector, norm, chunk_norm)
             if score > 0:
                 matches.append((score, source))
-        # Стабильная сортировка оставляет порядок корпуса при равных оценках.
-        matches.sort(key=lambda match: match[0], reverse=True)
-        return [
-            {**deepcopy(source), "rank": rank, "score": score}
-            for rank, (score, source) in enumerate(matches[:top_k], start=1)
-        ]
+        return rank_matches(matches, top_k)
