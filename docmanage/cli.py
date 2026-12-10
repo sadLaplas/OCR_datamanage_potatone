@@ -17,6 +17,7 @@ from .ranker_data import prepare_ranker_dataset
 from .ranker_training import train_answer_ranker
 from .ranker_evaluation import evaluate_answer_ranker
 from .document_collection import prepare_collection, prepare_document
+from .collection_search import search_collection
 from .tfidf_search import SearchError
 
 from .config import AppConfig, ConfigError, load_config, prepare_directories
@@ -188,10 +189,26 @@ def main(argv: list[str] | None = None) -> int:
                         parameters[name] = float(value)
                     except ValueError as error:
                         raise SearchError(f"Параметр {name} должен быть числом.") from error
-            report = search_page_chunks(
-                args.chunks, args.query, top_k, args.output,
-                algorithm=args.algorithm, tokenizer=args.tokenizer, **parameters,
-            )
+            if args.collection is not None:
+                report = search_collection(
+                    args.collection, args.query, top_k, args.output,
+                    document_ids=args.document, page_keys=[tuple(pair) for pair in args.page],
+                    algorithm=args.algorithm, tokenizer=args.tokenizer, **parameters,
+                )
+                print(f"Документов в области поиска: {report['selected_document_count']}. "
+                      f"Подготовленных страниц: {report['selected_page_count']}.")
+                for doc in report["documents"]:
+                    if doc["unprepared_page_count"]:
+                        print(f"{doc['document_name']}: не подготовлено страниц {doc['unprepared_page_count']}.")
+                for warning in report["warnings"]:
+                    print(warning)
+            else:
+                if args.document or args.page:
+                    raise SearchError("Фильтры документов и страниц работают только с коллекцией.")
+                report = search_page_chunks(
+                    args.chunks, args.query, top_k, args.output,
+                    algorithm=args.algorithm, tokenizer=args.tokenizer, **parameters,
+                )
             is_bm25 = report["algorithm"] == "bm25"
             print("Алгоритм: BM25" if is_bm25 else "Алгоритм: TF-IDF")
             print(f"Обработка текста: {report['tokenizer']}")
@@ -201,12 +218,16 @@ def main(argv: list[str] | None = None) -> int:
             if not report["indexed_chunk_count"]:
                 print("В файле нет фрагментов со словами или числами.")
             if not report["results"]:
-                print("Подходящие фрагменты не найдены.")
+                print("В подготовленных страницах нет подходящих фрагментов." if args.collection
+                      else "Подходящие фрагменты не найдены.")
             else:
                 print(f"Найдено результатов: {report['result_count']}")
             for item in report["results"]:
                 label = "Оценка BM25" if is_bm25 else "Сходство"
                 print(f"{item['rank']}. {label}: {item['score']:.4f}")
+                if args.collection:
+                    number = item["page_number"] if item["page_number"] is not None else "номер неизвестен"
+                    print(f"   {item['document_name']} ({item['document_id']}), страница {number} ({item['page_id']})")
                 print(f"   Фрагмент: {item['chunk_id']}; блок: {item['block_id']}")
                 print(f"   Текст: {item['text']}")
             if args.output is not None:
@@ -624,7 +645,12 @@ def build_parser() -> argparse.ArgumentParser:
     qa_parser.add_argument("--questions", required=True, help="Путь к JSON с размеченными вопросами.")
     qa_parser.add_argument("--output", default="qa_evaluation.json", help="Куда сохранить отчёт.")
     search_parser = subparsers.add_parser("search", help="Найти текстовые фрагменты по словам запроса.")
-    search_parser.add_argument("--chunks", required=True, help="Путь к page_chunks.json.")
+    search_source = search_parser.add_mutually_exclusive_group(required=True)
+    search_source.add_argument("--chunks", help="Путь к page_chunks.json.")
+    search_source.add_argument("--collection", help="Путь к collection_manifest.json.")
+    search_parser.add_argument("--document", action="append", default=[], help="ID документа. Можно повторять.")
+    search_parser.add_argument("--page", action="append", nargs=2, default=[], metavar=("DOC_ID", "PAGE_ID"),
+                               help="ID документа и страницы. Можно повторять.")
     search_parser.add_argument("--query", required=True, help="Слова для поиска.")
     search_parser.add_argument("--top-k", default="5", help="Максимальное число результатов.")
     search_parser.add_argument("--output", help="Путь для сохранения результатов в JSON.")
