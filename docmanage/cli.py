@@ -13,6 +13,7 @@ from .search_corpus import SearchCorpusError
 from .search_evaluation import evaluate_search
 from .qa_evaluation import evaluate_qa
 from .question_answering import answer_question
+from .ranker_data import prepare_ranker_dataset
 from .tfidf_search import SearchError
 
 from .config import AppConfig, ConfigError, load_config, prepare_directories
@@ -76,6 +77,18 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config(args.config)
         logger = setup_logging(config.log_level)
+        if args.command == "prepare-ranker-dataset":
+            try:
+                seed, top_k = int(args.seed), int(args.top_k)
+            except ValueError as error:
+                raise SearchError("Seed и число фрагментов должны быть целыми.") from error
+            meta = prepare_ranker_dataset(args.manifest, args.output, seed=seed, algorithm=args.algorithm,
+                                          tokenizer=args.tokenizer, top_k=top_k)
+            for split, stats in meta["stats"].items():
+                print(f"{split}: вопросов {stats['questions']}, пар {stats['pairs']}, "
+                      f"положительных {stats['positive']}, сложных отрицательных {stats['hard_negatives']}.")
+            print(f"Датасет сохранён: {args.output}")
+            return 0
         if args.command == "ask":
             try:
                 top_k, top_answers = int(args.top_k), int(args.top_answers)
@@ -526,6 +539,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Путь к YAML-конфигурации.",
     )
     subparsers = parser.add_subparsers(dest="command")
+    ranker_data_parser = subparsers.add_parser("prepare-ranker-dataset", help="Подготовить пары вопрос–кандидат.")
+    ranker_data_parser.add_argument("--manifest", required=True, help="Путь к корпусу с размеченными вопросами.")
+    ranker_data_parser.add_argument("--output", required=True, help="Новая папка для датасета.")
+    ranker_data_parser.add_argument("--seed", default="42", help="Seed для разбиения по группам.")
+    ranker_data_parser.add_argument("--algorithm", default="tfidf", help="Алгоритм поиска: tfidf или bm25.")
+    ranker_data_parser.add_argument("--tokenizer", default="basic", help="Обработка текста: basic или stem.")
+    ranker_data_parser.add_argument("--top-k", default="5", help="Сколько фрагментов искать.")
     ask_parser = subparsers.add_parser("ask", help="Найти в тексте возможные ответы на вопрос.")
     ask_parser.add_argument("--chunks", required=True, help="Путь к page_chunks.json.")
     ask_parser.add_argument("--structure", help="Путь к page_structure.json, если его нет в метаданных фрагментов.")
