@@ -14,6 +14,7 @@ from .search_evaluation import evaluate_search
 from .qa_evaluation import evaluate_qa
 from .question_answering import answer_question
 from .ranker_data import prepare_ranker_dataset
+from .ranker_training import train_answer_ranker
 from .tfidf_search import SearchError
 
 from .config import AppConfig, ConfigError, load_config, prepare_directories
@@ -77,6 +78,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config(args.config)
         logger = setup_logging(config.log_level)
+        if args.command == "train-answer-ranker":
+            report = train_answer_ranker(
+                args.dataset, args.output, device=args.device, epochs=args.epochs, batch_size=args.batch_size,
+                learning_rate=args.learning_rate, patience=args.patience, seed=args.seed, progress=not args.no_progress,
+            )
+            print(f"Лучшая эпоха: {report['best']['epoch']}; dev MRR@3: {report['best']['dev_mrr_at_3']:.4f}")
+            print(f"Checkpoint и история сохранены: {args.output}")
+            return 0
         if args.command == "prepare-ranker-dataset":
             try:
                 seed, top_k = int(args.seed), int(args.top_k)
@@ -539,6 +548,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Путь к YAML-конфигурации.",
     )
     subparsers = parser.add_subparsers(dest="command")
+    ranker_train_parser = subparsers.add_parser("train-answer-ranker", help="Обучить модель ранжирования ответов.")
+    ranker_train_parser.add_argument("--dataset", required=True, help="Папка подготовленного датасета (train и dev).")
+    ranker_train_parser.add_argument("--output", required=True, help="Новая папка для checkpoint и истории.")
+    ranker_train_parser.add_argument("--device", default="cpu", help="Устройство: cpu, cuda или mps.")
+    ranker_train_parser.add_argument("--epochs", type=int, default=30, help="Максимальное число эпох.")
+    ranker_train_parser.add_argument("--batch-size", type=int, default=8, help="Число вопросов в батче.")
+    ranker_train_parser.add_argument("--learning-rate", type=float, default=0.001, help="Скорость обучения.")
+    ranker_train_parser.add_argument("--patience", type=int, default=5, help="Сколько эпох ждать улучшения.")
+    ranker_train_parser.add_argument("--seed", type=int, default=42, help="Seed для обучения.")
+    ranker_train_parser.add_argument("--no-progress", action="store_true", help="Не показывать прогресс по эпохам.")
     ranker_data_parser = subparsers.add_parser("prepare-ranker-dataset", help="Подготовить пары вопрос–кандидат.")
     ranker_data_parser.add_argument("--manifest", required=True, help="Путь к корпусу с размеченными вопросами.")
     ranker_data_parser.add_argument("--output", required=True, help="Новая папка для датасета.")
