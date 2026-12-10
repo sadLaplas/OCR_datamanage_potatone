@@ -11,6 +11,8 @@ from .text_chunking import prepare_page_text
 from .search import search_page_chunks
 from .search_corpus import SearchCorpusError
 from .search_evaluation import evaluate_search
+from .qa_evaluation import evaluate_qa
+from .question_answering import answer_question
 from .tfidf_search import SearchError
 
 from .config import AppConfig, ConfigError, load_config, prepare_directories
@@ -74,6 +76,41 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config(args.config)
         logger = setup_logging(config.log_level)
+        if args.command == "ask":
+            try:
+                top_k, top_answers = int(args.top_k), int(args.top_answers)
+            except ValueError as error:
+                raise SearchError("Число фрагментов и ответов должно быть целым.") from error
+            report = answer_question(
+                args.chunks, args.question, structure=args.structure, top_k=top_k, top_answers=top_answers,
+                algorithm=args.algorithm, tokenizer=args.tokenizer, output=args.output,
+            )
+            print(f"Вопрос: {report['question']}")
+            print(f"Алгоритм поиска: {'BM25' if report['retrieval']['algorithm'] == 'bm25' else 'TF-IDF'}")
+            print(f"Найдено фрагментов: {report['retrieval']['result_count']}. Кандидатов: {report['candidate_count']}.")
+            if not report["answers"]:
+                print("В вопросе нет информативных слов." if report["reason"] == "no_informative_terms"
+                      else "Не удалось найти достаточно подходящий фрагмент для ответа.")
+            for item in report["answers"]:
+                print(f"{item['rank']}. {item['text']}")
+                print(f"   Блок: {item['block_id']}; границы: [{item['start_char']}, {item['end_char']}); "
+                      f"оценка релевантности: {item['final_score']:.4f}")
+                if item["line_ids"]:
+                    print(f"   Строки: {', '.join(item['line_ids'])}")
+            if args.output is not None:
+                print(f"Результат сохранён: {args.output}")
+            return 0
+        if args.command == "evaluate-qa":
+            report = evaluate_qa(args.chunks, args.questions, structure=args.structure, output=args.output)
+            print(f"Проверено вопросов: {report['question_count']}")
+            for split, result in report["splits"].items():
+                print(f"Набор: {split}")
+                for mode in ("baseline", "reranked", "full"):
+                    metrics = result["metrics"][mode]
+                    print(f"  {mode}: Hit Rate@3 {metrics['hit_rate_at_3']:.3f}, "
+                          f"MRR@3 {metrics['mrr_at_3']:.3f}, Span F1 {metrics['span_f1']:.3f}")
+            print(f"Отчёт сохранён: {args.output}")
+            return 0
         if args.command == "evaluate-search":
             report = evaluate_search(args.chunks, args.queries, args.output)
             print(f"Проверено запросов: {report['query_count']}")
@@ -489,6 +526,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="Путь к YAML-конфигурации.",
     )
     subparsers = parser.add_subparsers(dest="command")
+    ask_parser = subparsers.add_parser("ask", help="Найти в тексте возможные ответы на вопрос.")
+    ask_parser.add_argument("--chunks", required=True, help="Путь к page_chunks.json.")
+    ask_parser.add_argument("--structure", help="Путь к page_structure.json, если его нет в метаданных фрагментов.")
+    ask_parser.add_argument("--question", required=True, help="Вопрос к тексту страницы.")
+    ask_parser.add_argument("--top-k", default="5", help="Сколько фрагментов искать.")
+    ask_parser.add_argument("--top-answers", default="3", help="Сколько ответов показать.")
+    ask_parser.add_argument("--algorithm", default="tfidf", help="Алгоритм: tfidf или bm25.")
+    ask_parser.add_argument("--tokenizer", default="basic", help="Обработка текста: basic или stem.")
+    ask_parser.add_argument("--output", help="Куда сохранить JSON с результатом.")
+    qa_parser = subparsers.add_parser("evaluate-qa", help="Проверить извлечение ответов на размеченных вопросах.")
+    qa_parser.add_argument("--chunks", required=True, help="Путь к page_chunks.json.")
+    qa_parser.add_argument("--structure", help="Путь к page_structure.json.")
+    qa_parser.add_argument("--questions", required=True, help="Путь к JSON с размеченными вопросами.")
+    qa_parser.add_argument("--output", default="qa_evaluation.json", help="Куда сохранить отчёт.")
     search_parser = subparsers.add_parser("search", help="Найти текстовые фрагменты по словам запроса.")
     search_parser.add_argument("--chunks", required=True, help="Путь к page_chunks.json.")
     search_parser.add_argument("--query", required=True, help="Слова для поиска.")
