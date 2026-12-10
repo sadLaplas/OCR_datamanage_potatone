@@ -17,15 +17,21 @@ def resolve_reference(owner: Path, reference: str) -> Path:
         raise SearchError("Неверный путь к источнику фрагментов.") from error
 
 
-def check_sources(corpus: SearchCorpus) -> Path | None:
-    # При переносе достаточно файла фрагментов, но доступный источник сверяем.
+def source_structure_path(corpus: SearchCorpus) -> Path | None:
     references = {item["source_structure"] for item in (corpus.source, *corpus.chunks) if "source_structure" in item}
     paths = {resolve_reference(corpus.path, reference) for reference in references}
     if not paths:
         return None
     if len(paths) != 1:
         raise SearchError("Фрагменты ссылаются на разные структуры страницы.")
-    source_path = paths.pop()
+    return paths.pop()
+
+
+def check_sources(corpus: SearchCorpus) -> Path | None:
+    # При переносе достаточно файла фрагментов, но доступный источник сверяем.
+    source_path = source_structure_path(corpus)
+    if source_path is None:
+        return None
     try:
         if not S_ISREG(source_path.stat().st_mode):
             raise SearchError("Источник структуры страницы должен быть файлом.")
@@ -37,6 +43,11 @@ def check_sources(corpus: SearchCorpus) -> Path | None:
         structure = read_page_json(source_path)
     except (PageStructureError, RecursionError) as error:
         raise SearchError("Не удалось прочитать структуру страницы.") from error
+    validate_chunk_sources(corpus, structure, source_path)
+    return source_path
+
+
+def validate_chunk_sources(corpus: SearchCorpus, structure: dict, source_path: Path) -> None:
     if not isinstance(structure.get("blocks"), list):
         raise SearchError("В структуре страницы нужен список blocks.")
     blocks = {}
@@ -76,7 +87,6 @@ def check_sources(corpus: SearchCorpus) -> Path | None:
                    if start < end and left < end and start < right]
             if ids != chunk["line_ids"]:
                 raise SearchError(f"Фрагмент {chunk_id} не совпал со строками блока.")
-    return source_path
 
 
 def build_search_index(
