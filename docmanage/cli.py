@@ -18,6 +18,7 @@ from .ranker_training import train_answer_ranker
 from .ranker_evaluation import evaluate_answer_ranker
 from .document_collection import prepare_collection, prepare_document
 from .collection_search import search_collection
+from .collection_qa import answer_collection
 from .tfidf_search import SearchError
 
 from .config import AppConfig, ConfigError, load_config, prepare_directories
@@ -129,23 +130,47 @@ def main(argv: list[str] | None = None) -> int:
                 top_k, top_answers = int(args.top_k), int(args.top_answers)
             except ValueError as error:
                 raise SearchError("Число фрагментов и ответов должно быть целым.") from error
-            report = answer_question(
-                args.chunks, args.question, structure=args.structure, top_k=top_k, top_answers=top_answers,
-                algorithm=args.algorithm, tokenizer=args.tokenizer, output=args.output,
-                ranker=args.ranker, ranker_checkpoint=args.ranker_checkpoint, ranker_device=args.ranker_device,
-            )
+            options = {"top_k": top_k, "top_answers": top_answers, "algorithm": args.algorithm,
+                       "tokenizer": args.tokenizer, "output": args.output, "ranker": args.ranker,
+                       "ranker_checkpoint": args.ranker_checkpoint, "ranker_device": args.ranker_device}
+            if args.collection is not None:
+                if args.structure is not None:
+                    raise SearchError("--structure используется только с --chunks.")
+                report = answer_collection(
+                    args.collection, args.question, document_ids=args.document,
+                    page_keys=[tuple(pair) for pair in args.page], **options,
+                )
+                print(f"Подготовленных страниц в области: {report['scope']['selected_page_count']}.")
+                for doc in report["scope"]["documents"]:
+                    if doc["unprepared_page_count"]:
+                        print(f"{doc['document_name']}: не подготовлено страниц {doc['unprepared_page_count']}.")
+                for warning in report["warnings"]:
+                    print(warning)
+            else:
+                if args.document or args.page:
+                    raise SearchError("Фильтры документов и страниц работают только с коллекцией.")
+                report = answer_question(args.chunks, args.question, structure=args.structure, **options)
             print(f"Вопрос: {report['question']}")
             print(f"Алгоритм поиска: {'BM25' if report['retrieval']['algorithm'] == 'bm25' else 'TF-IDF'}")
             print(f"Найдено фрагментов: {report['retrieval']['result_count']}. Кандидатов: {report['candidate_count']}.")
             if not report["answers"]:
-                print("В вопросе нет информативных слов." if report["reason"] == "no_informative_terms"
-                      else "Не удалось найти достаточно подходящий фрагмент для ответа.")
+                if report["reason"] == "no_informative_terms":
+                    print("В вопросе нет информативных слов.")
+                elif args.collection is not None:
+                    print("В подготовленных страницах не найден подходящий фрагмент для ответа.")
+                else:
+                    print("Не удалось найти достаточно подходящий фрагмент для ответа.")
             for item in report["answers"]:
                 print(f"{item['rank']}. {item['text']}")
                 score = (f"оценка нейросети: {item['neural_score']:.4f}" if "neural_score" in item
                          else f"оценка релевантности: {item['final_score']:.4f}")
                 print(f"   Блок: {item['block_id']}; границы: [{item['start_char']}, {item['end_char']}); "
                       f"{score}")
+                if "citation" in item:
+                    citation = item["citation"]
+                    number = citation["page_number"] if citation["page_number"] is not None else "номер неизвестен"
+                    print(f"   [{citation['citation_id']}] {citation['document_name']}, "
+                          f"стр. {number} ({citation['page_id']}).")
                 if item["line_ids"]:
                     print(f"   Строки: {', '.join(item['line_ids'])}")
             if args.output is not None:
@@ -628,7 +653,12 @@ def build_parser() -> argparse.ArgumentParser:
     ranker_data_parser.add_argument("--tokenizer", default="basic", help="Обработка текста: basic или stem.")
     ranker_data_parser.add_argument("--top-k", default="5", help="Сколько фрагментов искать.")
     ask_parser = subparsers.add_parser("ask", help="Найти в тексте возможные ответы на вопрос.")
-    ask_parser.add_argument("--chunks", required=True, help="Путь к page_chunks.json.")
+    ask_source = ask_parser.add_mutually_exclusive_group(required=True)
+    ask_source.add_argument("--chunks", help="Путь к page_chunks.json.")
+    ask_source.add_argument("--collection", help="Путь к collection_manifest.json.")
+    ask_parser.add_argument("--document", action="append", default=[], help="ID документа. Можно повторять.")
+    ask_parser.add_argument("--page", action="append", nargs=2, default=[], metavar=("DOC_ID", "PAGE_ID"),
+                            help="ID документа и страницы. Можно повторять.")
     ask_parser.add_argument("--structure", help="Путь к page_structure.json, если его нет в метаданных фрагментов.")
     ask_parser.add_argument("--question", required=True, help="Вопрос к тексту страницы.")
     ask_parser.add_argument("--top-k", default="5", help="Сколько фрагментов искать.")

@@ -124,7 +124,8 @@ def select_answers(
         if not row["matched_terms"] or row["coverage"] < min_coverage:
             continue
         length = row["end_char"] - row["start_char"]
-        if any(overlap_length(row, prior) >= OVERLAP_LIMIT * min(length, prior["end_char"] - prior["start_char"])
+        if any((row.get("document_id"), row.get("page_id")) == (prior.get("document_id"), prior.get("page_id"))
+               and overlap_length(row, prior) >= OVERLAP_LIMIT * min(length, prior["end_char"] - prior["start_char"])
                for prior in selected):
             continue
         selected.append({**row, "rank": len(selected) + 1})

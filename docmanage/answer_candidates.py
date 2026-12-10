@@ -102,7 +102,9 @@ def positive_int(value: int, label: str) -> None:
         raise SearchError(f"{label}: нужно целое число больше нуля.")
 
 
-def validate_retrieval(source: AnswerSource, report: dict, owner: Path) -> dict[str, list[tuple[int, dict]]]:
+def validate_retrieval(
+    source: AnswerSource, report: dict, owner: Path, *, preserve_ranks: bool = False,
+) -> dict[str, list[tuple[int, dict]]]:
     if not isinstance(report, dict) or not isinstance(report.get("results"), list):
         raise SearchError("В результатах поиска нужен список results.")
     results = report["results"]
@@ -121,6 +123,7 @@ def validate_retrieval(source: AnswerSource, report: dict, owner: Path) -> dict[
     chunks = {chunk["chunk_id"]: chunk for chunk in source.corpus.chunks}
     found = defaultdict(list)
     seen = set()
+    previous_rank = 0
     for position, result in enumerate(results, start=1):
         if not isinstance(result, dict) or not valid_id(result.get("chunk_id")):
             raise SearchError("В результате поиска нужен chunk_id.")
@@ -129,9 +132,10 @@ def validate_retrieval(source: AnswerSource, report: dict, owner: Path) -> dict[
             raise SearchError(f"Неизвестный или повторный фрагмент: {chunk_id}.")
         seen.add(chunk_id)
         chunk = chunks[chunk_id]
-        rank = result.get("rank", position)
-        if type(rank) is not int or rank != position:
+        rank = result.get("rank") if preserve_ranks else result.get("rank", position)
+        if type(rank) is not int or rank <= previous_rank or (not preserve_ranks and rank != position):
             raise SearchError("Позиции результатов поиска не совпали с их порядком.")
+        previous_rank = rank
         for key in ("block_id", "start_char", "end_char", "text", "line_ids", *SOURCE_FIELDS):
             if key not in chunk and key not in result:
                 continue
@@ -156,20 +160,30 @@ def candidate_ranges(text: str, limit: int):
             yield start, spans[i + 1][1], "sentence_pair"
 
 
+def candidate_line_refs(source: AnswerSource, block_id: str, start: int, end: int) -> tuple[list[str], list[int] | None]:
+    ids = [line_id for line_id, left, right in source.line_spans[block_id]
+           if left < right and left < end and start < right]
+    included = set(ids)
+    boxes = [line.get("bbox") for line in source.blocks[block_id]["lines"] if line["line_id"] in included]
+    if not boxes or any(box is None for box in boxes):
+        return ids, None
+    columns = list(zip(*boxes))
+    return ids, [min(columns[0]), min(columns[1]), max(columns[2]), max(columns[3])]
+
+
 def extract_candidates(
     source: AnswerSource, retrieval: dict, *, max_candidate_chars: int = MAX_CANDIDATE_CHARS,
-    max_candidates: int = MAX_CANDIDATES, retrieval_path: Path | None = None,
+    max_candidates: int = MAX_CANDIDATES, retrieval_path: Path | None = None, preserve_ranks: bool = False,
 ) -> dict:
     positive_int(max_candidate_chars, "Длина кандидата")
     positive_int(max_candidates, "Число кандидатов")
     owner = retrieval_path or source.corpus.path
-    hits = validate_retrieval(source, retrieval, owner)
+    hits = validate_retrieval(source, retrieval, owner, preserve_ranks=preserve_ranks)
     candidates = []
     order = {block_id: i for i, block_id in enumerate(source.blocks)}
     for block_id, chunks in hits.items():
         block = source.blocks[block_id]
         text = block["text"]
-        boxes = {line["line_id"]: line.get("bbox") for line in block["lines"]}
         for start, end, kind in candidate_ranges(text, max_candidate_chars):
             # Сверяем пересечение с исходным текстом, а не с поисковыми токенами.
             linked = [(rank, chunk["chunk_id"]) for rank, chunk in chunks
@@ -177,16 +191,14 @@ def extract_candidates(
                       and has_content(text[left:right])]
             if not linked:
                 continue
-            ids = [line_id for line_id, left, right in source.line_spans[block_id]
-                   if left < right and left < end and start < right]
+            ids, bbox = candidate_line_refs(source, block_id, start, end)
             row = {
                 **source.metadata, "candidate_type": kind, "block_id": block_id,
                 "start_char": start, "end_char": end, "text": text[start:end], "line_ids": ids,
                 "source_chunk_ids": [chunk_id for _, chunk_id in linked], "retrieval_rank": linked[0][0],
             }
-            if ids and all(boxes[line_id] is not None for line_id in ids):
-                columns = list(zip(*(boxes[line_id] for line_id in ids)))
-                row["line_region_bbox"] = [min(columns[0]), min(columns[1]), max(columns[2]), max(columns[3])]
+            if bbox is not None:
+                row["line_region_bbox"] = bbox
             candidates.append(row)
     candidates.sort(key=lambda row: (row["retrieval_rank"], order[row["block_id"]],
                                      row["start_char"], row["end_char"]))
