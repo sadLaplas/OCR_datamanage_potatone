@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 
 from .answer_candidates import MAX_CANDIDATES, MAX_CANDIDATE_CHARS, load_answer_source, positive_int, read_answer_json
 from .answer_ranking import prepare_question
+from .bm25_search import DEFAULT_B, DEFAULT_K1
 from .page_structure import save_page_json
 from .qa_evaluation import covers, span_f1
 from .question_answering import question_candidates
@@ -129,6 +130,12 @@ def dataset_stats(questions: list[dict], pairs: list[dict]) -> dict:
     }
 
 
+def ranker_settings(algorithm: str, tokenizer: str, top_k: int) -> dict:
+    return {"algorithm": algorithm, "tokenizer": tokenizer, "top_k": top_k,
+            "max_candidate_chars": MAX_CANDIDATE_CHARS, "max_candidates": MAX_CANDIDATES,
+            "bm25_parameters": {"k1": DEFAULT_K1, "b": DEFAULT_B} if algorithm == "bm25" else None}
+
+
 def prepare_ranker_dataset(
     manifest: str | Path, output: str | Path, *, seed: int = 42,
     algorithm: str = "tfidf", tokenizer: str = "basic", top_k: int = 5,
@@ -210,9 +217,7 @@ def prepare_ranker_dataset(
                                       "missing_positive": miss})
                 all_pairs.extend(pairs)
 
-    settings = {"algorithm": algorithm, "tokenizer": tokenizer, "top_k": top_k,
-                "max_candidate_chars": MAX_CANDIDATE_CHARS, "max_candidates": MAX_CANDIDATES,
-                "bm25_parameters": {"k1": 1.5, "b": 0.75} if algorithm == "bm25" else None}
+    settings = ranker_settings(algorithm, tokenizer, top_k)
     files, stats = {}, {}
     for split in SPLITS:
         questions = [row for row in all_questions if row["split"] == split]

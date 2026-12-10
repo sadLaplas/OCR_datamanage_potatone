@@ -97,6 +97,10 @@ def rank_candidates(candidates: list[dict], question: Question) -> list[dict]:
             "type_match": matches_type(candidate["text"], question.kind),
         }
         scored.append({**candidate, **features, "matched_terms": terms, "final_score": final_score(features)})
+    return heuristic_order(scored)
+
+
+def heuristic_order(scored: list[dict]) -> list[dict]:
     return sorted(scored, key=lambda row: (
         -row["final_score"], -row["coverage"], row["retrieval_rank"],
         row["end_char"] - row["start_char"], row["candidate_id"],

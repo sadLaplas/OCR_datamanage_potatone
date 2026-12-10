@@ -15,6 +15,7 @@ from .qa_evaluation import evaluate_qa
 from .question_answering import answer_question
 from .ranker_data import prepare_ranker_dataset
 from .ranker_training import train_answer_ranker
+from .ranker_evaluation import evaluate_answer_ranker
 from .tfidf_search import SearchError
 
 from .config import AppConfig, ConfigError, load_config, prepare_directories
@@ -78,6 +79,18 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config(args.config)
         logger = setup_logging(config.log_level)
+        if args.command == "evaluate-answer-ranker":
+            report = evaluate_answer_ranker(args.dataset, args.checkpoint, args.output, device=args.device)
+            label = "Порог подбран на dev" if report["calibration"]["trials"] else "Порог без настройки"
+            print(f"{label}: {report['calibration']['threshold']:.2f}")
+            print(f"Test: {report['answerable']} с ответом, {report['unanswerable']} без ответа.")
+            for label, key in (("Чистое ранжирование", "raw"), ("Полная выдача", "full")):
+                print(label)
+                for ranker, metrics in report[key].items():
+                    print(f"  {ranker}: Hit@1 {metrics['hit_at_1']:.3f}, MRR@3 {metrics['mrr_at_3']:.3f}, "
+                          f"Span F1 {metrics['span_f1']:.3f}, отказ без ответа {metrics['no_answer_accuracy']:.3f}")
+            print(f"Отчёт сохранён: {args.output}")
+            return 0
         if args.command == "train-answer-ranker":
             report = train_answer_ranker(
                 args.dataset, args.output, device=args.device, epochs=args.epochs, batch_size=args.batch_size,
@@ -106,6 +119,7 @@ def main(argv: list[str] | None = None) -> int:
             report = answer_question(
                 args.chunks, args.question, structure=args.structure, top_k=top_k, top_answers=top_answers,
                 algorithm=args.algorithm, tokenizer=args.tokenizer, output=args.output,
+                ranker=args.ranker, ranker_checkpoint=args.ranker_checkpoint, ranker_device=args.ranker_device,
             )
             print(f"Вопрос: {report['question']}")
             print(f"Алгоритм поиска: {'BM25' if report['retrieval']['algorithm'] == 'bm25' else 'TF-IDF'}")
@@ -115,8 +129,10 @@ def main(argv: list[str] | None = None) -> int:
                       else "Не удалось найти достаточно подходящий фрагмент для ответа.")
             for item in report["answers"]:
                 print(f"{item['rank']}. {item['text']}")
+                score = (f"оценка нейросети: {item['neural_score']:.4f}" if "neural_score" in item
+                         else f"оценка релевантности: {item['final_score']:.4f}")
                 print(f"   Блок: {item['block_id']}; границы: [{item['start_char']}, {item['end_char']}); "
-                      f"оценка релевантности: {item['final_score']:.4f}")
+                      f"{score}")
                 if item["line_ids"]:
                     print(f"   Строки: {', '.join(item['line_ids'])}")
             if args.output is not None:
@@ -548,6 +564,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="Путь к YAML-конфигурации.",
     )
     subparsers = parser.add_subparsers(dest="command")
+    ranker_eval_parser = subparsers.add_parser("evaluate-answer-ranker", help="Подобрать порог на dev и проверить модель на test.")
+    ranker_eval_parser.add_argument("--dataset", required=True, help="Папка подготовленного датасета (dev и test).")
+    ranker_eval_parser.add_argument("--checkpoint", required=True, help="Путь к лучшим весам ранжировщика.")
+    ranker_eval_parser.add_argument("--output", required=True, help="Путь к новому JSON-отчёту.")
+    ranker_eval_parser.add_argument("--device", default="cpu", help="Устройство: cpu, cuda или mps.")
     ranker_train_parser = subparsers.add_parser("train-answer-ranker", help="Обучить модель ранжирования ответов.")
     ranker_train_parser.add_argument("--dataset", required=True, help="Папка подготовленного датасета (train и dev).")
     ranker_train_parser.add_argument("--output", required=True, help="Новая папка для checkpoint и истории.")
@@ -574,6 +595,9 @@ def build_parser() -> argparse.ArgumentParser:
     ask_parser.add_argument("--algorithm", default="tfidf", help="Алгоритм: tfidf или bm25.")
     ask_parser.add_argument("--tokenizer", default="basic", help="Обработка текста: basic или stem.")
     ask_parser.add_argument("--output", help="Куда сохранить JSON с результатом.")
+    ask_parser.add_argument("--ranker", default="heuristic", help="Ранжировщик: heuristic или neural.")
+    ask_parser.add_argument("--ranker-checkpoint", help="Путь к checkpoint для режима neural.")
+    ask_parser.add_argument("--ranker-device", default="cpu", help="Устройство для neural: cpu, cuda или mps.")
     qa_parser = subparsers.add_parser("evaluate-qa", help="Проверить извлечение ответов на размеченных вопросах.")
     qa_parser.add_argument("--chunks", required=True, help="Путь к page_chunks.json.")
     qa_parser.add_argument("--structure", help="Путь к page_structure.json.")
