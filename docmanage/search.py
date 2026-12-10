@@ -5,7 +5,7 @@ from stat import S_ISREG
 
 from .bm25_search import DEFAULT_B, DEFAULT_K1, Bm25Index
 from .page_structure import PageStructureError, read_page_json, save_page_json
-from .search_corpus import SearchCorpus, load_search_corpus, tokenize
+from .search_corpus import SearchCorpus, load_search_corpus, read_page_index, tokenize, valid_id
 from .text_chunking import line_ranges
 from .tfidf_search import SearchError, TfidfIndex, validate_top_k
 
@@ -17,18 +17,23 @@ def resolve_reference(owner: Path, reference: str) -> Path:
         raise SearchError("Неверный путь к источнику фрагментов.") from error
 
 
-def source_structure_path(corpus: SearchCorpus) -> Path | None:
-    references = {item["source_structure"] for item in (corpus.source, *corpus.chunks) if "source_structure" in item}
+def single_source_reference(corpus: SearchCorpus, field: str) -> Path | None:
+    references = {item[field] for item in (corpus.source, *corpus.chunks) if field in item}
     paths = {resolve_reference(corpus.path, reference) for reference in references}
     if not paths:
         return None
     if len(paths) != 1:
-        raise SearchError("Фрагменты ссылаются на разные структуры страницы.")
+        raise SearchError(f"Фрагменты ссылаются на разные источники: {field}.")
     return paths.pop()
+
+
+def source_structure_path(corpus: SearchCorpus) -> Path | None:
+    return single_source_reference(corpus, "source_structure")
 
 
 def check_sources(corpus: SearchCorpus) -> Path | None:
     # При переносе достаточно файла фрагментов, но доступный источник сверяем.
+    single_source_reference(corpus, "source_image")
     source_path = source_structure_path(corpus)
     if source_path is None:
         return None
@@ -48,6 +53,11 @@ def check_sources(corpus: SearchCorpus) -> Path | None:
 
 
 def validate_chunk_sources(corpus: SearchCorpus, structure: dict, source_path: Path) -> None:
+    if "schema_version" in structure and (type(structure["schema_version"]) is not int or structure["schema_version"] != 1):
+        raise SearchError("Версия структуры страницы не поддерживается.")
+    page_index = read_page_index(structure)
+    if page_index is not None and corpus.page_index is not None and page_index != corpus.page_index:
+        raise SearchError("Номера страниц в структуре и фрагментах не совпали.")
     if not isinstance(structure.get("blocks"), list):
         raise SearchError("В структуре страницы нужен список blocks.")
     blocks = {}
@@ -58,17 +68,24 @@ def validate_chunk_sources(corpus: SearchCorpus, structure: dict, source_path: P
             raise SearchError("В структуре страницы неверная запись блока.")
         blocks[block["block_id"]] = block
 
-    for chunk in corpus.chunks:
-        chunk_id = chunk["chunk_id"]
+    def check_identity(metadata: dict, label: str) -> None:
         for key in ("page_id", "document_id", "source_image"):
-            if not structure.get(key) or key not in chunk:
+            expected = structure.get(key)
+            if expected is None or (key == "source_image" and expected == "") or key not in metadata:
                 continue
-            expected, actual = structure[key], chunk[key]
-            if key == "source_image" and isinstance(expected, str):
+            if not valid_id(expected):
+                raise SearchError(f"В структуре страницы неверное поле {key}.")
+            actual = metadata[key]
+            if key == "source_image":
                 expected = resolve_reference(source_path, expected)
                 actual = resolve_reference(corpus.path, actual)
             if expected != actual:
-                raise SearchError(f"Источник фрагмента {chunk_id} не совпал: {key}.")
+                raise SearchError(f"Источник {label} не совпал: {key}.")
+
+    check_identity(corpus.source, "файла фрагментов")
+    for chunk in corpus.chunks:
+        chunk_id = chunk["chunk_id"]
+        check_identity(chunk, f"фрагмента {chunk_id}")
         block_id = chunk["block_id"]
         block = blocks.get(block_id)
         start, end = chunk["start_char"], chunk["end_char"]

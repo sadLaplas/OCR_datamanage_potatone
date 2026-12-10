@@ -47,12 +47,8 @@ def load_answer_source(
     if reference is not None and reference != path:
         raise SearchError("Фрагменты ссылаются на другую структуру страницы.")
     page = read_answer_json(path)
-    if "schema_version" in page and (type(page["schema_version"]) is not int or page["schema_version"] != 1):
-        raise SearchError("Версия структуры страницы не поддерживается.")
-    positions = {index for index in (read_page_index(page), corpus.page_index) if index is not None}
-    if len(positions) > 1:
-        raise SearchError("Номера страниц в структуре и фрагментах не совпали.")
     validate_chunk_sources(corpus, page, path)
+    page_index = corpus.page_index if corpus.page_index is not None else read_page_index(page)
     blocks, spans, seen_lines = {}, {}, set()
     for block in page["blocks"]:
         block_id = block["block_id"]
@@ -100,7 +96,7 @@ def load_answer_source(
             protected.append(resolve_reference(path, page[key]))
     if "source_image" in metadata:
         protected.append(Path(metadata["source_image"]))
-    return AnswerSource(corpus, path, metadata, blocks, spans, tuple(protected), next(iter(positions), None))
+    return AnswerSource(corpus, path, metadata, blocks, spans, tuple(protected), page_index)
 
 
 def positive_int(value: int, label: str) -> None:

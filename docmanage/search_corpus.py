@@ -111,6 +111,7 @@ def load_search_corpus(chunks_path: str | Path, tokenizer: str = "basic") -> Sea
     excluded = []
     seen = set()
     source = read_source(payload)
+    identities = {key: source[key] for key in ("document_id", "page_id") if key in source}
     for number, record in enumerate(records, start=1):
         label = f"Фрагмент {number}"
         if not isinstance(record, dict):
@@ -131,7 +132,12 @@ def load_search_corpus(chunks_path: str | Path, tokenizer: str = "basic") -> Sea
         if (type(start) is not int or type(end) is not int or start < 0
                 or end - start != len(text) or (limit is not None and len(text) > limit)):
             raise SearchCorpusError(f"{label}: неверные границы текста.")
-        item = {**source, **read_source(record)}
+        local_source = read_source(record)
+        # Один файл фрагментов относится к одной странице, даже без структуры.
+        for key in ("document_id", "page_id"):
+            if key in local_source and identities.setdefault(key, local_source[key]) != local_source[key]:
+                raise SearchCorpusError(f"{label}: сведения об источнике не совпали ({key}).")
+        item = {**source, **local_source}
         for key in ("chunk_id", "block_id", "text", "start_char", "end_char"):
             item[key] = record[key]
         if "line_ids" in record:

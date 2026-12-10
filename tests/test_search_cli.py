@@ -178,6 +178,41 @@ def test_source_contradictions_are_rejected(prepared_page, field, value, message
     assert message in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("key", ["document_id", "page_id"])
+def test_search_rejects_mixed_identity_in_self_contained_chunks(chunks, capsys, key):
+    payload = json.loads(chunks.read_bytes())
+    payload[key] = "one"
+    payload["chunks"][0][key] = "two"
+    write_json(chunks, payload)
+    assert main(["search", "--chunks", str(chunks), "--query", "Python"]) == 1
+    assert key in capsys.readouterr().err
+
+
+def test_search_detects_different_source_images_but_accepts_equivalent_paths(chunks, capsys):
+    payload = json.loads(chunks.read_bytes())
+    payload["source_image"] = "page.png"
+    payload["chunks"][0]["source_image"] = "./page.png"
+    write_json(chunks, payload)
+    args = ["search", "--chunks", str(chunks), "--query", "Python"]
+    assert main(args) == 0
+    payload["chunks"][0]["source_image"] = "other.png"
+    write_json(chunks, payload)
+    assert main(args) == 1
+    assert "source_image" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("damage", "message"), [
+    ({"page_number": 2}, "Номера страниц"), ({"schema_version": 2}, "Версия структуры"),
+])
+def test_search_checks_page_number_and_schema(prepared_page, capsys, damage, message):
+    _, _, structure, chunks = prepared_page
+    payload = json.loads(chunks.read_bytes())
+    write_json(chunks, {**payload, "page_number": 1})
+    write_json(structure, {**json.loads(structure.read_bytes()), **damage})
+    assert main(["search", "--chunks", str(chunks), "--query", "OCR"]) == 1
+    assert message in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("query", ["объёмы", "обьем", "размер"])
 def test_search_does_not_expand_terms(prepared_page, query, capsys):
     *_, chunks = prepared_page
