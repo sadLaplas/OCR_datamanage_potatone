@@ -16,6 +16,7 @@ from .question_answering import answer_question
 from .ranker_data import prepare_ranker_dataset
 from .ranker_training import train_answer_ranker
 from .ranker_evaluation import evaluate_answer_ranker
+from .document_collection import prepare_collection, prepare_document
 from .tfidf_search import SearchError
 
 from .config import AppConfig, ConfigError, load_config, prepare_directories
@@ -79,6 +80,17 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config(args.config)
         logger = setup_logging(config.log_level)
+        if args.command == "prepare-document":
+            report = prepare_document(args.spec, args.output, registry=config.manifest_path)
+            print(f"Документ: {report['document_name']}. Подготовлено страниц: {report['prepared_page_count']}.")
+            if report["unprepared_page_count"]:
+                print(f"Не подготовлено страниц: {report['unprepared_page_count']}.")
+            print(f"Манифест сохранён: {args.output}")
+            return 0
+        if args.command == "prepare-collection":
+            report = prepare_collection(args.document, args.output, collection_id=args.id, collection_name=args.name)
+            print(f"Документов в коллекции: {report['document_count']}. Манифест сохранён: {args.output}")
+            return 0
         if args.command == "evaluate-answer-ranker":
             report = evaluate_answer_ranker(args.dataset, args.checkpoint, args.output, device=args.device)
             label = "Порог подбран на dev" if report["calibration"]["trials"] else "Порог без настройки"
@@ -564,6 +576,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="Путь к YAML-конфигурации.",
     )
     subparsers = parser.add_subparsers(dest="command")
+    document_parser = subparsers.add_parser("prepare-document", help="Связать готовые страницы с документом.")
+    document_parser.add_argument("--spec", required=True, help="JSON со сведениями о документе и списком страниц.")
+    document_parser.add_argument("--output", required=True, help="Куда сохранить document_manifest.json.")
+    collection_parser = subparsers.add_parser("prepare-collection", help="Собрать коллекцию готовых документов.")
+    collection_parser.add_argument("--document", action="append", default=[], help="Путь к манифесту документа. Можно повторять.")
+    collection_parser.add_argument("--id", default="collection", help="Идентификатор коллекции.")
+    collection_parser.add_argument("--name", default="Коллекция документов", help="Название коллекции.")
+    collection_parser.add_argument("--output", required=True, help="Куда сохранить collection_manifest.json.")
     ranker_eval_parser = subparsers.add_parser("evaluate-answer-ranker", help="Подобрать порог на dev и проверить модель на test.")
     ranker_eval_parser.add_argument("--dataset", required=True, help="Папка подготовленного датасета (dev и test).")
     ranker_eval_parser.add_argument("--checkpoint", required=True, help="Путь к лучшим весам ранжировщика.")
