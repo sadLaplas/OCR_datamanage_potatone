@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .page_structure import PageStructureError, check_bbox, read_page_json, save_page_json
 from .search import resolve_reference, source_structure_path, validate_chunk_sources
-from .search_corpus import INVALID_UNICODE, SOURCE_FIELDS, SearchCorpus, load_search_corpus, valid_id
+from .search_corpus import INVALID_UNICODE, SOURCE_FIELDS, SearchCorpus, load_search_corpus, read_page_index, valid_id
 from .sentence_spans import has_content, sentence_spans, trimmed_span
 from .text_chunking import line_ranges, split_text
 from .tfidf_search import SearchError
@@ -24,6 +24,7 @@ class AnswerSource:
     blocks: dict[str, dict]
     line_spans: dict[str, list[tuple[str, int, int]]]
     protected_paths: tuple[Path, ...]
+    page_index: int | None = None
 
 
 def read_answer_json(path: Path) -> dict:
@@ -46,6 +47,11 @@ def load_answer_source(
     if reference is not None and reference != path:
         raise SearchError("Фрагменты ссылаются на другую структуру страницы.")
     page = read_answer_json(path)
+    if "schema_version" in page and (type(page["schema_version"]) is not int or page["schema_version"] != 1):
+        raise SearchError("Версия структуры страницы не поддерживается.")
+    positions = {index for index in (read_page_index(page), corpus.page_index) if index is not None}
+    if len(positions) > 1:
+        raise SearchError("Номера страниц в структуре и фрагментах не совпали.")
     validate_chunk_sources(corpus, page, path)
     blocks, spans, seen_lines = {}, {}, set()
     for block in page["blocks"]:
@@ -94,7 +100,7 @@ def load_answer_source(
             protected.append(resolve_reference(path, page[key]))
     if "source_image" in metadata:
         protected.append(Path(metadata["source_image"]))
-    return AnswerSource(corpus, path, metadata, blocks, spans, tuple(protected))
+    return AnswerSource(corpus, path, metadata, blocks, spans, tuple(protected), next(iter(positions), None))
 
 
 def positive_int(value: int, label: str) -> None:

@@ -13,7 +13,7 @@ from docmanage.text_chunking import chunk_page_structure
 from docmanage.tfidf_search import SearchError
 
 
-def create_document(root, document_id, pages, total=None):
+def create_document(root, document_id, pages, total=None, name=None):
     entries = []
     for i, (page_id, number, texts) in enumerate(pages):
         directory = root / f"страница {i}"
@@ -32,7 +32,7 @@ def create_document(root, document_id, pages, total=None):
         entries.append({"page_id": page_id, "page_number": number, "structure_path": str(structure.relative_to(root)),
                         "chunks_path": str(fragments.relative_to(root))})
     spec = root / "spec.json"
-    save_page_json({"document_id": document_id, "document_name": f"Учебный {document_id}", "source_type": "authored",
+    save_page_json({"document_id": document_id, "document_name": name or f"Учебный {document_id}", "source_type": "authored",
                     "total_page_count": total, "pages": entries}, spec)
     manifest = root / "document_manifest.json"
     prepare_document(spec, manifest)
@@ -76,6 +76,36 @@ def test_hash_and_identity_mismatch_fail_with_page_context(tmp_path):
         load_prepared_page(doc, page)
     with pytest.raises(SearchError, match="document_id"):
         prepare_document(tmp_path / "spec.json", tmp_path / "another.json")
+
+
+def test_prepared_page_number_is_reused_and_cannot_be_replaced(tmp_path):
+    path = create_document(tmp_path, "A", [("p", None, ["Данные."])], 8)
+    page = load_document_manifest(path).pages[0]
+    original = json.loads(page.structure_path.read_bytes())
+    page.structure_path.write_text(json.dumps({**original, "page_number": 7}), encoding="utf-8")
+    spec = tmp_path / "spec.json"
+    fixed = tmp_path / "fixed_manifest.json"
+    assert prepare_document(spec, fixed)["pages"][0]["page_index"] == 6
+    assert load_document_manifest(fixed).pages[0].page_number == 7
+    record = json.loads(spec.read_bytes())
+    record["pages"][0]["page_number"] = 3
+    spec.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(SearchError, match="Номер страницы не совпал"):
+        prepare_document(spec, tmp_path / "wrong_manifest.json")
+
+
+@pytest.mark.parametrize("damage", ["schema", "bbox"])
+def test_page_schema_and_block_geometry_are_checked(tmp_path, damage):
+    path = create_document(tmp_path, "A", [("p", 1, ["Данные."])])
+    page = load_document_manifest(path).pages[0]
+    original = json.loads(page.structure_path.read_bytes())
+    if damage == "schema":
+        original["schema_version"] = 2
+    else:
+        original["blocks"][0]["bbox"] = [5, 20, 100, 30]
+    page.structure_path.write_text(json.dumps(original), encoding="utf-8")
+    with pytest.raises(SearchError):
+        prepare_document(tmp_path / "spec.json", tmp_path / "wrong_manifest.json")
 
 
 def test_empty_collection_and_document(tmp_path):

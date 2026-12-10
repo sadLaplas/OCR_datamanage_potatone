@@ -10,7 +10,7 @@ from .document_collection import (
     DocumentCollection, PreparedDocument, PreparedPage, load_collection_manifest, load_document_manifest, load_prepared_page,
 )
 from .search import build_search_index
-from .search_corpus import SearchCorpus, tokenize, validate_tokenizer
+from .search_corpus import SearchCorpus, tokenize, valid_id, validate_tokenizer
 from .tfidf_search import SearchError, TfidfIndex, validate_top_k
 
 
@@ -29,6 +29,7 @@ class CollectionPage:
             "document_id": self.document.document_id, "document_name": self.document.document_name,
             "page_id": self.page.page_id, "page_number": self.page.page_number, "page_index": self.page.page_index,
             "source_structure": str(self.source.structure_path), "source_chunks": str(self.source.corpus.path),
+            "document_identity": "prepared_metadata" if "document_id" in self.source.metadata else "manifest",
         }
 
 
@@ -92,7 +93,12 @@ def build_collection_index(
     validate_tokenizer(tokenizer)
     if not isinstance(collection, DocumentCollection):
         collection = load_collection_manifest(collection)
-    ids, selected_pages = set(document_ids or ()), set(page_keys or ())
+    if any(not valid_id(value) for value in (document_ids or ())):
+        raise SearchError("В фильтре документов нужен непустой ID.")
+    if any(not isinstance(key, (tuple, list)) or len(key) != 2 or not all(valid_id(value) for value in key)
+           for key in (page_keys or ())):
+        raise SearchError("Для страницы нужны ID документа и страницы.")
+    ids, selected_pages = set(document_ids or ()), set(map(tuple, page_keys or ()))
     if (document_ids and len(ids) != len(document_ids)) or (page_keys and len(selected_pages) != len(page_keys)):
         raise SearchError("Документы или страницы в фильтре повторяются.")
     page_documents = {doc_id for doc_id, _ in selected_pages}

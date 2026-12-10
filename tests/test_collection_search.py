@@ -53,6 +53,7 @@ def test_scope_and_composite_ids_survive_collision(collection):
 
 @pytest.mark.parametrize("options", [
     {"document_ids": ["unknown"]}, {"document_ids": ["a", "a"]},
+    {"document_ids": [False]}, {"page_keys": ["p2"]},
     {"page_keys": [("a:b", "unknown")]}, {"page_keys": [("a", "p2"), ("a", "p2")]},
     {"document_ids": ["a"], "page_keys": [("a:b", "p2")]},
 ])

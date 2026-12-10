@@ -19,6 +19,7 @@ from .ranker_evaluation import evaluate_answer_ranker
 from .document_collection import prepare_collection, prepare_document
 from .collection_search import search_collection
 from .collection_qa import answer_collection
+from .collection_evaluation import evaluate_collection
 from .tfidf_search import SearchError
 
 from .config import AppConfig, ConfigError, load_config, prepare_directories
@@ -82,6 +83,20 @@ def main(argv: list[str] | None = None) -> int:
     try:
         config = load_config(args.config)
         logger = setup_logging(config.log_level)
+        if args.command == "evaluate-collection":
+            report = evaluate_collection(args.collection, args.annotations, args.output, checkpoint=args.checkpoint,
+                                         training_data=args.training_data, device=args.device)
+            result = report["splits"]["test"]
+            print(f"Test: {result['question_count']} вопросов, {result['answerable_in_scope']} с ответом в области.")
+            if report["neural_transfer"] is not None:
+                print(report["neural_transfer"]["notice"])
+            for name, stats in result["search"].items():
+                print(f"{name}: поиск MRR@5 {stats['mrr_at_5']}")
+            for name, stats in result["qa"]["full"].items():
+                print(f"{name}: QA MRR@3 {stats['mrr_at_3']}; проверено цитат {stats['citation_count']}, "
+                      f"ошибок цитирования {stats['bad_citations']}, вне области {stats['outside_count']}.")
+            print(f"Отчёт сохранён: {args.output}")
+            return 0
         if args.command == "prepare-document":
             report = prepare_document(args.spec, args.output, registry=config.manifest_path)
             print(f"Документ: {report['document_name']}. Подготовлено страниц: {report['prepared_page_count']}.")
@@ -622,6 +637,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="Путь к YAML-конфигурации.",
     )
     subparsers = parser.add_subparsers(dest="command")
+    collection_eval = subparsers.add_parser("evaluate-collection", help="Сравнить поиск и ответы по размеченной коллекции.")
+    collection_eval.add_argument("--collection", required=True, help="Путь к collection_manifest.json.")
+    collection_eval.add_argument("--annotations", required=True, help="Путь к разметке запросов и ответов.")
+    collection_eval.add_argument("--output", required=True, help="Путь к новому JSON-отчёту.")
+    collection_eval.add_argument("--checkpoint", help="Checkpoint прошлого этапа для проверки переноса.")
+    collection_eval.add_argument("--training-data", help="Папка прежнего обучения для проверки пересечений.")
+    collection_eval.add_argument("--device", default="cpu", help="Устройство для neural: cpu, cuda или mps.")
     document_parser = subparsers.add_parser("prepare-document", help="Связать готовые страницы с документом.")
     document_parser.add_argument("--spec", required=True, help="JSON со сведениями о документе и списком страниц.")
     document_parser.add_argument("--output", required=True, help="Куда сохранить document_manifest.json.")

@@ -31,6 +31,7 @@ class SearchCorpus:
     excluded_chunk_ids: tuple[str, ...]
     max_chars: int | None
     tokenizer: str = "basic"
+    page_index: int | None = None
 
 
 def stem_russian_word(token: str) -> str:
@@ -53,6 +54,15 @@ def tokenize(text: str, mode: str = "basic") -> tuple[str, ...]:
     search_text = normalize("NFC", text.casefold()).replace("ё", "е")
     tokens = re.findall(r"[^\W_]+", search_text)
     return tuple(map(stem_russian_word, tokens)) if mode == "stem" else tuple(tokens)
+
+
+def read_page_index(record: dict) -> int | None:
+    index, number = record.get("page_index"), record.get("page_number")
+    if ((index is not None and (type(index) is not int or index < 0))
+            or (number is not None and (type(number) is not int or number < 1))
+            or (index is not None and number is not None and number != index + 1)):
+        raise SearchCorpusError("Номер и индекс исходной страницы неверны.")
+    return index if index is not None else number - 1 if number is not None else None
 
 
 def read_source(record: dict) -> dict[str, str]:
@@ -135,4 +145,4 @@ def load_search_corpus(chunks_path: str | Path, tokenizer: str = "basic") -> Sea
         if not item["tokens"]:
             excluded.append(chunk_id)
         chunks.append(item)
-    return SearchCorpus(path, source, tuple(chunks), tuple(excluded), limit, tokenizer)
+    return SearchCorpus(path, source, tuple(chunks), tuple(excluded), limit, tokenizer, read_page_index(payload))

@@ -7,6 +7,7 @@ from re import fullmatch
 
 from .answer_candidates import AnswerSource, load_answer_source, read_answer_json, save_answer_json
 from .documents import DocumentRegistrationError, calculate_sha256, load_manifest
+from .page_structure import PageStructureError, check_bbox
 from .search import resolve_reference
 from .search_corpus import SearchCorpusError, valid_id
 from .tfidf_search import SearchError
@@ -154,7 +155,7 @@ def load_collection_manifest(path: str | Path) -> DocumentCollection:
 
 
 def load_prepared_page(
-    document: PreparedDocument, page: PreparedPage, tokenizer: str = "basic",
+    document: PreparedDocument, page: PreparedPage, tokenizer: str = "basic", *, preparing: bool = False,
 ) -> AnswerSource:
     try:
         for path, expected in ((page.structure_path, page.structure_sha256), (page.chunks_path, page.chunks_sha256)):
@@ -164,12 +165,25 @@ def load_prepared_page(
         for key, value in (("document_id", document.document_id), ("page_id", page.page_id)):
             if key in source.metadata and source.metadata[key] != value:
                 raise SearchError(f"Поле {key} не совпало со страницей манифеста.")
+        if source.page_index is not None and source.page_index != page.page_index and (
+            page.page_index is not None or not preparing
+        ):
+            raise SearchError("Номер страницы не совпал с подготовленными данными. Соберите манифест заново.")
+        for block in source.blocks.values():
+            if "bbox" in block:
+                check_bbox(block["bbox"])
+                left, top, right, bottom = block["bbox"]
+                for line in block["lines"]:
+                    if "bbox" in line:
+                        x0, y0, x1, y1 = line["bbox"]
+                        if not (left <= x0 < x1 <= right and top <= y0 < y1 <= bottom):
+                            raise SearchError(f"Координаты строки {line['line_id']} выходят за границы блока.")
         if document.source_type == "image" and document.source_path is not None and (
             "source_image" in source.metadata and Path(source.metadata["source_image"]) != document.source_path
         ):
             raise SearchError("Страница ссылается на другое исходное изображение.")
         return source
-    except (SearchError, SearchCorpusError) as error:
+    except (SearchError, SearchCorpusError, PageStructureError) as error:
         raise SearchError(f"Документ {document.document_id}, страница {page.page_id} "
                           f"({page.structure_path}, {page.chunks_path}): {error}") from error
 
@@ -201,12 +215,18 @@ def prepare_document(spec: str | Path, output: str | Path, *, registry: Path | N
                 record[key] = value
     document = document_from_payload(record, path, check_counts=False)
     protected = [path]
-    pages = []
+    pages, positions = [], set()
     for page in document.pages:
-        source = load_prepared_page(document, page)
+        source = load_prepared_page(document, page, preparing=True)
         protected.extend(source.protected_paths)
+        index = page.page_index if page.page_index is not None else source.page_index
+        number = index + 1 if index is not None else None
+        if number is not None:
+            if number in positions or (document.total_page_count is not None and number > document.total_page_count):
+                raise SearchError(f"Повторный или недопустимый номер исходной страницы: {number}.")
+            positions.add(number)
         pages.append({
-            "page_id": page.page_id, "page_index": page.page_index, "page_number": page.page_number,
+            "page_id": page.page_id, "page_index": index, "page_number": number,
             "structure_path": manifest_link(destination, page.structure_path), "chunks_path": manifest_link(destination, page.chunks_path),
             "structure_sha256": file_hash(page.structure_path), "chunks_sha256": file_hash(page.chunks_path),
         })

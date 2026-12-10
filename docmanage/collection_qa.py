@@ -31,6 +31,11 @@ def collection_candidates(index: CollectionIndex, question: Question, top_k: int
     if index.model.tokenizer != question.tokenizer:
         raise SearchError("Режим обработки корпуса и вопроса должен совпадать.")
     retrieval = index.search_tokens(question.search_tokens if question.informative else (), question.text, top_k)
+    candidates, dropped = extract_collection_candidates(index, retrieval)
+    return retrieval, candidates, dropped
+
+
+def extract_collection_candidates(index: CollectionIndex, retrieval: dict) -> tuple[list[dict], int]:
     page_hits = defaultdict(list)
     for rank, hit in enumerate(retrieval["results"], start=1):
         page_key = source_page_key(hit)
@@ -58,7 +63,7 @@ def collection_candidates(index: CollectionIndex, question: Question, top_k: int
     candidates = candidates[:MAX_CANDIDATES]
     for i, row in enumerate(candidates, 1):
         row["candidate_id"] = f"candidate_{i:04d}"
-    return retrieval, candidates, total - len(candidates)
+    return candidates, total - len(candidates)
 
 
 def verified_citation(index: CollectionIndex, answer: dict) -> dict:
@@ -72,12 +77,15 @@ def verified_citation(index: CollectionIndex, answer: dict) -> dict:
     block_id = answer.get("block_id")
     block = entry.source.blocks.get(block_id) if valid_id(block_id) else None
     start, end = answer.get("start_char"), answer.get("end_char")
+    candidate_key = answer.get("candidate_key")
     if (block is None or type(start) is not int or type(end) is not int or not 0 <= start < end <= len(block["text"])
             or answer.get("text") != block["text"][start:end]
-            or answer.get("candidate_key") != list(source_span_key(answer))):
+            or candidate_key != list(source_span_key(answer)) or any(type(value) is not int for value in candidate_key[3:])):
         raise SearchError("Текст цитаты не совпал с исходным диапазоном.")
     ids, bbox = candidate_line_refs(entry.source, block_id, start, end)
-    if answer.get("line_ids") != ids or answer.get("line_region_bbox") != bbox:
+    reported_bbox = answer.get("line_region_bbox")
+    if (answer.get("line_ids") != ids or reported_bbox != bbox
+            or (bbox is not None and any(type(value) is not int for value in reported_bbox))):
         raise SearchError("Строки или координаты цитаты не совпали с исходными.")
     chunk_ids = answer.get("source_chunk_ids")
     if (not isinstance(chunk_ids, list) or not chunk_ids or not all(valid_id(value) for value in chunk_ids)
